@@ -177,6 +177,25 @@ class NflGameScreenTest {
     }
 
     @Test
+    fun aFailedGameOffersTheSharedRetry() {
+        rule.setContent {
+            RouxTheme {
+                NflGameScreen(
+                    game = NflGameFixtures.finalGame(),
+                    state = NflGameUiState(detail = Loadable(null, Freshness.Missing, LoadError.Network)),
+                    onBack = {},
+                    onRetry = {},
+                    zone = ZoneId.of("America/New_York"),
+                    locale = Locale.US,
+                )
+            }
+        }
+
+        rule.onNodeWithTag("nflGame.failure").assertIsDisplayed()
+        rule.onNodeWithTag("nflGame.retry").assertExists()
+    }
+
+    @Test
     fun aFailedSummaryOffersTheRetry() {
         var retried = 0
         rule.setContent {

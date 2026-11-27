@@ -311,7 +311,7 @@ private fun ScheduleGameRow(
 }
 
 /** The feed's common name, with the full name only as the fallback for a payload that omits it. */
-private fun opponentNickname(opponent: TeamRef): String = opponent.shortName?.takeIf { it.isNotBlank() } ?: fullTeamName(opponent)
+internal fun opponentNickname(opponent: TeamRef): String = opponent.shortName?.takeIf { it.isNotBlank() } ?: fullTeamName(opponent)
 
 @Composable
 private fun scheduleStatusLabel(status: ClubGameStatus): String =

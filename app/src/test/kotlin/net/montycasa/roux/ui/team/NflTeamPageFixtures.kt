@@ -22,6 +22,16 @@ import kotlin.time.Instant
 internal object NflTeamPageFixtures {
     val BILLS = TeamKey(League.NFL, "BUF")
 
+    /** The nickname the football feed sends beside the code, so a matchup can read like hockey's. */
+    private val nicknames =
+        mapOf(
+            "BUF" to "Bills",
+            "HOU" to "Texans",
+            "MIA" to "Dolphins",
+            "KC" to "Chiefs",
+            "NYJ" to "Jets",
+        )
+
     fun buffalo(): NflTeamPageUiState =
         NflTeamPageUiState(
             teamKey = BILLS,
@@ -119,8 +129,8 @@ internal object NflTeamPageFixtures {
             id = GameId(League.NFL, "$home-$away"),
             date = "2026-09-13",
             startTimeUtc = Instant.parse("2026-09-13T17:00:00Z"),
-            home = TeamRef(TeamKey(League.NFL, home)),
-            away = TeamRef(TeamKey(League.NFL, away)),
+            home = TeamRef(TeamKey(League.NFL, home), shortName = nicknames[home]),
+            away = TeamRef(TeamKey(League.NFL, away), shortName = nicknames[away]),
             state = state,
             finished = finished,
             homeScore = homeScore,

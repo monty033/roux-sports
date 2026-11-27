@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +41,7 @@ import net.montycasa.roux.domain.model.NflPlayerId
 import net.montycasa.roux.domain.model.NflScoringPlay
 import net.montycasa.roux.domain.model.NflScoringQuarter
 import net.montycasa.roux.domain.model.NflTeamStatComparison
+import net.montycasa.roux.ui.common.LoadFailure
 import net.montycasa.roux.ui.team.kickoffLabel
 import net.montycasa.roux.ui.theme.LocalRouxAccents
 import java.time.ZoneId
@@ -116,30 +116,21 @@ private fun EmptyGame(
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .verticalScroll(rememberScrollState()),
     ) {
         if (state.refreshing) {
             Text(
                 stringResource(R.string.nfl_game_loading),
-                modifier = Modifier.testTag("nflGame.loading"),
+                modifier = Modifier.padding(16.dp).testTag("nflGame.loading"),
                 style = MaterialTheme.typography.bodyMedium,
             )
         } else {
-            Text(
-                stringResource(R.string.nfl_game_failed),
-                style = MaterialTheme.typography.bodyMedium,
+            LoadFailure(
+                message = stringResource(R.string.nfl_game_failed),
+                onRetry = onRetry,
+                retryTag = "nflGame.retry",
+                tagPrefix = "nflGame",
             )
-            Button(
-                onClick = onRetry,
-                modifier =
-                    Modifier
-                        .padding(top = 8.dp)
-                        .heightIn(min = 48.dp)
-                        .testTag("nflGame.retry"),
-            ) {
-                Text(stringResource(R.string.common_retry))
-            }
         }
     }
 }

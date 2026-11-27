@@ -5,40 +5,26 @@ package net.montycasa.roux.ui.team
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
@@ -58,9 +44,6 @@ import net.montycasa.roux.ui.reach.reachTarget
 import net.montycasa.roux.ui.theme.Roux
 import kotlin.time.Clock
 import kotlin.time.Instant
-
-/** The same crest size the Teams picker uses, so a club looks like itself on both screens. */
-private val CREST_SIZE = 56.dp
 
 /** The same settle the player page's tabs use, so the two screens feel like one app. */
 private const val TAB_SETTLE_MILLIS = 250
@@ -117,22 +100,16 @@ fun TeamDetailScreen(
             .background(MaterialTheme.colorScheme.background)
             .testTag("team.page.${state.teamKey.abbrev}"),
     ) {
-        TeamDetailHeader(fullName = fullName, onBack = onBack)
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-        ) {
-            TeamCard(
-                team = team,
-                fullName = fullName,
-                row = row,
-                lastSeason = lastSeason,
-                isLoading = state.isLoading,
-                standingsFailed = state.error != null,
-                leagueLoading = state.isLeagueStatsLoading,
-            )
-        }
+        TeamClubHeader(
+            team = team,
+            fullName = fullName,
+            row = row,
+            lastSeason = lastSeason,
+            isLoading = state.isLoading,
+            standingsFailed = state.error != null,
+            leagueLoading = state.isLeagueStatsLoading,
+            onBack = onBack,
+        )
         HorizontalPager(
             state = pager,
             // Off, horizontal drags belong to the pager; on, the shell's pager would claim them instead.
@@ -234,42 +211,7 @@ private fun TeamTabRow(
 }
 
 @Composable
-private fun TeamDetailHeader(
-    fullName: String,
-    onBack: () -> Unit,
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .heightIn(min = 56.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onBack)
-                .testTag("team.back")
-                .reachTarget("team.back"),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("‹", style = MaterialTheme.typography.headlineSmall)
-        }
-        Text(
-            fullName,
-            modifier = Modifier.weight(1f),
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.width(48.dp))
-    }
-}
-
-@Composable
-private fun TeamCard(
+private fun TeamClubHeader(
     team: TeamRef,
     fullName: String,
     row: StandingRow?,
@@ -277,166 +219,169 @@ private fun TeamCard(
     isLoading: Boolean,
     standingsFailed: Boolean,
     leagueLoading: Boolean,
+    onBack: () -> Unit,
 ) {
-    val accents = Roux.accents
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 8.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .testTag("team.header"),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.testTag("team.crest")) {
-                TeamLogo(team = team, crestSize = CREST_SIZE, imageTag = "team.logo")
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    fullName,
-                    modifier = Modifier.testTag("team.name"),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                when {
-                    row != null -> {
+    val places =
+        if (row != null) {
+            listOf(
+                if (row.divisionSequence > 0) {
+                    stringResource(R.string.team_place_division, ordinal(row.divisionSequence), divisionName(row.division))
+                } else {
+                    ""
+                },
+                if (row.conferenceSequence > 0) {
+                    stringResource(
+                        R.string.team_place_conference,
+                        ordinal(row.conferenceSequence),
+                        conferenceShortName(row.conference),
+                    )
+                } else {
+                    ""
+                },
+                if (row.leagueSequence > 0) {
+                    stringResource(R.string.team_place_league, ordinal(row.leagueSequence))
+                } else {
+                    ""
+                },
+            )
+        } else {
+            emptyList()
+        }
+    when {
+        row != null -> {
+            ClubHeader(
+                team = team,
+                name = fullName,
+                record = row.record,
+                detail = pluralStringResource(R.plurals.team_points, row.pts, row.pts),
+                places = places,
+                onBack = onBack,
+                tagPrefix = "team",
+                navTitle = fullName,
+                imageTag = "team.logo",
+            )
+        }
+
+        // Before a season starts the table is empty, so the record is last season's final, labelled as such and with
+        // no places: places are only ever read from the current standings row.
+        lastSeason != null -> {
+            ClubHeader(
+                team = team,
+                name = fullName,
+                record = "",
+                detail = null,
+                places = emptyList(),
+                onBack = onBack,
+                tagPrefix = "team",
+                navTitle = fullName,
+                imageTag = "team.logo",
+                placeholder = {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             Text(
-                                row.record,
+                                lastSeason.record,
                                 modifier = Modifier.testTag("team.record"),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
-                            Text(
-                                pluralStringResource(R.plurals.team_points, row.pts, row.pts),
-                                modifier = Modifier.testTag("team.points"),
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = accents.signature,
-                            )
-                        }
-                    }
-
-                    // Before a season starts the table is empty, so the record is last season's final, labelled as such
-                    // and with no places: places are only ever read from the current standings row.
-                    lastSeason != null -> {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            lastSeason.points?.let { pts ->
                                 Text(
-                                    lastSeason.record,
-                                    modifier = Modifier.testTag("team.record"),
+                                    pluralStringResource(R.plurals.team_points, pts, pts),
+                                    modifier = Modifier.testTag("team.points"),
                                     style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = Roux.accents.signature,
                                 )
-                                lastSeason.points?.let { pts ->
-                                    Text(
-                                        pluralStringResource(R.plurals.team_points, pts, pts),
-                                        modifier = Modifier.testTag("team.points"),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = accents.signature,
-                                    )
-                                }
                             }
-                            SeasonNote(
-                                label = lastSeason.label,
-                                tag = "team.lastSeason",
-                                wording = R.string.team_last_season_label,
-                                padding = PaddingValues(0.dp),
-                            )
                         }
-                    }
-
-                    isLoading -> {
-                        Text(
-                            stringResource(R.string.team_loading_record),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        SeasonNote(
+                            label = lastSeason.label,
+                            tag = "team.lastSeason",
+                            wording = R.string.team_last_season_label,
+                            padding = PaddingValues(0.dp),
                         )
                     }
-
-                    // A failed standings load says nothing about this club either way, so it must not claim the table
-                    // lacks the record. The Team Stats tab carries the error itself.
-                    standingsFailed -> {
-                        Unit
-                    }
-
-                    // The league table behind the fallback is still arriving, so the header says it is loading rather
-                    // than that the club has no record.
-                    leagueLoading -> {
-                        Text(
-                            stringResource(R.string.team_loading_record),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    else -> {
-                        Text(
-                            stringResource(R.string.team_no_record),
-                            modifier = Modifier.testTag("team.noRecord"),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+                },
+            )
         }
-        if (row != null) {
-            TeamPlaces(row)
+
+        isLoading -> {
+            ClubHeader(
+                team = team,
+                name = fullName,
+                record = "",
+                detail = null,
+                places = emptyList(),
+                onBack = onBack,
+                tagPrefix = "team",
+                navTitle = fullName,
+                imageTag = "team.logo",
+                placeholder = { LoadingRecord() },
+            )
+        }
+
+        // A failed standings load says nothing about this club either way, so it must not claim the table lacks the
+        // record. The Team Stats tab carries the error itself.
+        standingsFailed -> {
+            ClubHeader(
+                team = team,
+                name = fullName,
+                record = "",
+                detail = null,
+                places = emptyList(),
+                onBack = onBack,
+                tagPrefix = "team",
+                navTitle = fullName,
+                imageTag = "team.logo",
+            )
+        }
+
+        // The league table behind the fallback is still arriving, so the header says it is loading rather than that
+        // the club has no record.
+        leagueLoading -> {
+            ClubHeader(
+                team = team,
+                name = fullName,
+                record = "",
+                detail = null,
+                places = emptyList(),
+                onBack = onBack,
+                tagPrefix = "team",
+                navTitle = fullName,
+                imageTag = "team.logo",
+                placeholder = { LoadingRecord() },
+            )
+        }
+
+        else -> {
+            ClubHeader(
+                team = team,
+                name = fullName,
+                record = "",
+                detail = null,
+                places = emptyList(),
+                onBack = onBack,
+                tagPrefix = "team",
+                navTitle = fullName,
+                imageTag = "team.logo",
+                placeholder = {
+                    Text(
+                        stringResource(R.string.team_no_record),
+                        modifier = Modifier.testTag("team.noRecord"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
         }
     }
 }
 
-/**
- * The club's place in its division, conference and league, from the row's own sequences, on one centred line.
- *
- * A place the feed did not number (a sequence of zero or less) is left out rather than printed as "0th". Each place
- * is its own text so a phrase never splits, and the line wraps onto a new centred line instead of truncating.
- */
 @Composable
-private fun TeamPlaces(row: StandingRow) {
-    FlowRow(
-        modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
-    ) {
-        if (row.divisionSequence > 0) {
-            PlaceText(
-                stringResource(R.string.team_place_division, ordinal(row.divisionSequence), divisionName(row.division)),
-                "team.place.division",
-            )
-        }
-        if (row.conferenceSequence > 0) {
-            PlaceText(
-                stringResource(
-                    R.string.team_place_conference,
-                    ordinal(row.conferenceSequence),
-                    conferenceShortName(row.conference),
-                ),
-                "team.place.conference",
-            )
-        }
-        if (row.leagueSequence > 0) {
-            PlaceText(stringResource(R.string.team_place_league, ordinal(row.leagueSequence)), "team.place.league")
-        }
-    }
-}
-
-@Composable
-private fun PlaceText(
-    text: String,
-    tag: String,
-) {
+private fun LoadingRecord() {
     Text(
-        text,
-        modifier = Modifier.testTag(tag),
+        stringResource(R.string.team_loading_record),
         style = MaterialTheme.typography.bodyMedium,
-        textAlign = TextAlign.Center,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

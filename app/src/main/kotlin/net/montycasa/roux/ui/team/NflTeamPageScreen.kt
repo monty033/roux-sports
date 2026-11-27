@@ -5,34 +5,28 @@ package net.montycasa.roux.ui.team
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -44,8 +38,8 @@ import net.montycasa.roux.domain.model.NflSeasonEntry
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.model.resultFor
+import net.montycasa.roux.ui.common.LoadFailure
 import net.montycasa.roux.ui.common.SubNavigationRow
-import net.montycasa.roux.ui.detail.TeamLogo
 import net.montycasa.roux.ui.nav.NavSwipe
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -81,38 +75,19 @@ fun NflTeamPageScreen(
     val shownTab = NflTeamTab.entries[if (pager.isScrollInProgress) pager.targetPage else pager.currentPage]
     val tabState = rememberSaveableStateHolder()
 
-    Column(modifier = modifier.fillMaxSize()) {
-        Row(
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.testTag("nflTeam.back")) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.nfl_team_back))
-            }
-            // The crest the teams list and the scores rows draw: one badge from one feed, so a club looks the same
-            // everywhere it appears. With artwork off it falls back to the abbreviation, as those do.
-            TeamLogo(team = state.team ?: TeamRef(state.teamKey), crestSize = CREST_SIZE)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = name,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.testTag("nflTeam.name"),
-                )
-                Text(
-                    text = listOfNotNull(state.record, season?.seasonYear?.toString()).joinToString(" · "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("nflTeam.record"),
-                )
-            }
-        }
-
-        HorizontalDivider()
+    // The page paints its own background, as hockey's club page does: the window's is not the page's, and without
+    // this the header sat on a bare surface in the dark theme.
+    Column(modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        ClubHeader(
+            team = state.team ?: TeamRef(state.teamKey),
+            name = name,
+            record = state.record.orEmpty(),
+            detail = season?.seasonYear?.toString(),
+            places = emptyList(),
+            onBack = onBack,
+            tagPrefix = "nflTeam",
+            navTitle = name,
+        )
 
         HorizontalPager(
             state = pager,
@@ -215,18 +190,12 @@ private fun ScheduleTab(
         }
 
         else -> {
-            Column(Modifier.padding(16.dp)) {
-                Text(
-                    text = stringResource(R.string.nfl_team_failed),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                TextButton(
-                    onClick = onRetry,
-                    modifier = Modifier.padding(top = 4.dp).testTag("nflTeam.retry"),
-                ) {
-                    Text(stringResource(R.string.common_retry))
-                }
-            }
+            LoadFailure(
+                message = stringResource(R.string.nfl_team_failed),
+                onRetry = onRetry,
+                retryTag = "nflTeam.retry",
+                tagPrefix = "nflTeam",
+            )
         }
     }
 }
@@ -252,18 +221,12 @@ private fun RosterTab(
         }
 
         else -> {
-            Column(Modifier.padding(16.dp)) {
-                Text(
-                    text = stringResource(R.string.nfl_team_roster_failed),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                TextButton(
-                    onClick = onRetry,
-                    modifier = Modifier.padding(top = 4.dp).testTag("nflTeam.rosterRetry"),
-                ) {
-                    Text(stringResource(R.string.common_retry))
-                }
-            }
+            LoadFailure(
+                message = stringResource(R.string.nfl_team_roster_failed),
+                onRetry = onRetry,
+                retryTag = "nflTeam.rosterRetry",
+                tagPrefix = "nflTeam.roster",
+            )
         }
     }
 }
@@ -275,7 +238,10 @@ private fun ScheduleList(
     zone: ZoneId,
     locale: Locale,
 ) {
-    LazyColumn(Modifier.fillMaxSize().testTag("nflTeam.schedule")) {
+    LazyColumn(
+        Modifier.fillMaxSize().testTag("nflTeam.schedule"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+    ) {
         items(season.entries, key = { entry -> "${entry.week}-${entry::class.simpleName}" }) { entry ->
             when (entry) {
                 is NflSeasonEntry.Bye -> ByeRow(entry.week)
@@ -287,26 +253,14 @@ private fun ScheduleList(
 
 @Composable
 private fun ByeRow(week: Int) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .testTag("nflTeam.bye"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(R.string.nfl_team_week, week),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(WEEK_WIDTH),
-        )
-        Text(
-            text = stringResource(R.string.nfl_team_bye),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+    ClubScheduleRow(
+        label = stringResource(R.string.nfl_team_week, week),
+        labelWidth = WEEK_WIDTH,
+        team = null,
+        matchup = stringResource(R.string.nfl_team_bye),
+        trailing = {},
+        tag = "nflTeam.bye",
+    )
 }
 
 @Composable
@@ -318,7 +272,7 @@ private fun GameRow(
 ) {
     val game = entry.game
     val home = game.home.key == teamKey
-    val opponent = if (home) game.away.key.abbrev else game.home.key.abbrev
+    val opponent = if (home) game.away else game.home
     val result = game.resultFor(teamKey)
     val detail =
         when (result) {
@@ -328,39 +282,56 @@ private fun GameRow(
             FootballResult.Unplayed -> game.startTimeUtc?.let { kickoffLabel(it, zone, locale) }.orEmpty()
         }
 
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .testTag("nflTeam.game.${entry.week}")
-                .semantics(mergeDescendants = true) {},
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(R.string.nfl_team_week, entry.week),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(WEEK_WIDTH),
-        )
-        Text(
-            text = if (home) stringResource(R.string.nfl_team_vs, opponent) else stringResource(R.string.nfl_team_at, opponent),
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = detail,
-            style = MaterialTheme.typography.bodyMedium,
-            color =
-                when (result) {
-                    FootballResult.Win -> MaterialTheme.colorScheme.primary
-                    FootballResult.Loss -> MaterialTheme.colorScheme.onSurfaceVariant
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            modifier = Modifier.testTag("nflTeam.result.${entry.week}"),
-        )
-    }
+    ClubScheduleRow(
+        label = stringResource(R.string.nfl_team_week, entry.week),
+        labelWidth = WEEK_WIDTH,
+        team = opponent,
+        matchup = stringResource(if (home) R.string.nfl_team_vs else R.string.nfl_team_at, opponentNickname(opponent)),
+        trailing = {
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // A kickoff is two facts and takes two lines, as hockey's stacked "Next" and time do; on one line the
+                // date alone would squeeze the matchup out of the row.
+                val kickoff = game.startTimeUtc?.takeIf { result == FootballResult.Unplayed }
+                val parts = kickoff?.let { kickoffParts(it, zone, locale) }
+                if (parts != null) {
+                    Text(
+                        text = parts.first,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = parts?.second ?: detail,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = resultColor(result),
+                    maxLines = 1,
+                    modifier = Modifier.testTag("nflTeam.result.${entry.week}"),
+                )
+            }
+        },
+        tag = "nflTeam.game.${entry.week}",
+    )
 }
+
+/**
+ * The colour of a finished football result.
+ *
+ * The accent marks what happens next and the standing-relevant value, so a completed win is ordinary `onSurface`
+ * type; a loss or tie is muted. Neither is painted with `primary`.
+ */
+@ReadOnlyComposable
+@Composable
+internal fun resultColor(result: FootballResult): Color =
+    when (result) {
+        FootballResult.Win -> MaterialTheme.colorScheme.onSurface
+
+        FootballResult.Loss,
+        FootballResult.Tie,
+        FootballResult.Unplayed,
+        -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
 
 /** `Sun, Sep 13 · 1:00 PM` in the reader's own zone, which is the only place the kickoff means anything. */
 internal fun kickoffLabel(
@@ -372,9 +343,22 @@ internal fun kickoffLabel(
         java.time.Instant
             .ofEpochMilli(instant.toEpochMilliseconds())
             .atZone(zone)
-    val day = local.format(DateTimeFormatter.ofPattern("EEE, MMM d", locale))
-    val time = local.format(DateTimeFormatter.ofPattern("h:mm a", locale))
+    val (day, time) = kickoffParts(instant, zone, locale)
     return "$day · $time"
+}
+
+/** The same kickoff as [kickoffLabel], split so a row can stack the day above the time. */
+internal fun kickoffParts(
+    instant: kotlin.time.Instant,
+    zone: ZoneId,
+    locale: Locale,
+): Pair<String, String> {
+    val local =
+        java.time.Instant
+            .ofEpochMilli(instant.toEpochMilliseconds())
+            .atZone(zone)
+    return local.format(DateTimeFormatter.ofPattern("EEE, MMM d", locale)) to
+        local.format(DateTimeFormatter.ofPattern("h:mm a", locale))
 }
 
 private fun net.montycasa.roux.domain.model.ClubGame.ownScore(teamKey: TeamKey): Int =
@@ -384,8 +368,6 @@ private fun net.montycasa.roux.domain.model.ClubGame.opponentScore(teamKey: Team
     (if (home.key == teamKey) awayScore else homeScore) ?: 0
 
 private val WEEK_WIDTH = 72.dp
-
-private val CREST_SIZE = 44.dp
 
 /** The same settle the player and hockey-club page tabs use, so the three screens feel like one app. */
 private const val TAB_SETTLE_MILLIS = 250
