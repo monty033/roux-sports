@@ -81,4 +81,37 @@ class TeamNamesTest {
         assertNull(city)
         assertEquals("XYZ", name)
     }
+
+    /**
+     * Ten football abbreviations also name a hockey club, and the hockey table must not answer for football.
+     *
+     * "BUF" is Buffalo in both leagues and "DET" is Detroit in both, but the clubs are the Bills and the Lions, not
+     * the Sabres and the Red Wings. A football page printing a hockey club is the worst kind of wrong name: plausible.
+     */
+    @Test
+    fun aFootballClubIsNeverGivenAHockeyName() {
+        val (_, buffalo) = TeamNames.cityAndName(TeamRef(TeamKey(League.NFL, "BUF"), name = "Buffalo Bills", shortName = "Bills"))
+        val (_, detroit) = TeamNames.cityAndName(TeamRef(TeamKey(League.NFL, "DET"), name = "Detroit Lions", shortName = "Lions"))
+
+        assertEquals("Bills", buffalo)
+        assertEquals("Lions", detroit)
+    }
+
+    @Test
+    fun aFootballClubWithNoNameAtAllFallsBackToItsAbbreviation() {
+        val (city, name) = TeamNames.cityAndName(TeamRef(TeamKey(League.NFL, "DET")))
+
+        assertNull(city)
+        assertEquals("DET", name)
+    }
+
+    @Test
+    fun aFootballClubKnownOnlyByItsFullNameIsPrintedWhole() {
+        // With no club word of its own the page prints the full name it was given rather than guessing where the place
+        // ends - "Houston Texans" is right, and a guessed split is only right until the first two-word club.
+        val (city, name) = TeamNames.cityAndName(TeamRef(TeamKey(League.NFL, "HOU"), name = "Houston Texans"))
+
+        assertNull(city)
+        assertEquals("Houston Texans", name)
+    }
 }

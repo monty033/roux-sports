@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import net.montycasa.roux.R
 import net.montycasa.roux.domain.model.FootballResult
+import net.montycasa.roux.domain.model.GameState
 import net.montycasa.roux.domain.model.NflClubSchedule
 import net.montycasa.roux.domain.model.NflPlayerId
 import net.montycasa.roux.domain.model.NflSeasonEntry
@@ -41,8 +42,12 @@ import net.montycasa.roux.domain.model.resultFor
 import net.montycasa.roux.ui.common.LoadFailure
 import net.montycasa.roux.ui.common.SubNavigationRow
 import net.montycasa.roux.ui.nav.NavSwipe
+import net.montycasa.roux.ui.theme.Roux
+import java.time.LocalDate
+import java.time.Month
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 import java.util.Locale
 
 /**
@@ -238,18 +243,74 @@ private fun ScheduleList(
     zone: ZoneId,
     locale: Locale,
 ) {
+    val entries = season.entries
+    // The next game is the first one the club has not played, which is the marker hockey's list carries.
+    val nextWeek = entries.filterIsInstance<NflSeasonEntry.Game>().firstOrNull { it.game.state != GameState.Final }?.week
     LazyColumn(
         Modifier.fillMaxSize().testTag("nflTeam.schedule"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        items(season.entries, key = { entry -> "${entry.week}-${entry::class.simpleName}" }) { entry ->
-            when (entry) {
-                is NflSeasonEntry.Bye -> ByeRow(entry.week)
-                is NflSeasonEntry.Game -> GameRow(entry, teamKey, zone, locale)
+        // The month headings are hockey's: its schedule is read in months, and a football season is too. The week
+        // stays the row's own label, so each league still says what its feed says, but the two lists are built alike.
+        val months = monthsByEntry(entries)
+        entries.forEachIndexed { index, entry ->
+            val heading =
+                months[index]
+                    ?.takeIf { month -> index == 0 || months[index - 1] != month }
+                    ?.getDisplayName(TextStyle.FULL, locale)
+            if (heading != null) {
+                item(key = "month-$index") {
+                    Text(
+                        heading,
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+            item(key = "${entry.week}-${entry::class.simpleName}") {
+                when (entry) {
+                    is NflSeasonEntry.Bye -> {
+                        ByeRow(entry.week)
+                    }
+
+                    is NflSeasonEntry.Game -> {
+                        GameRow(entry, teamKey, zone, locale, isNext = entry.week == nextWeek)
+                    }
+                }
             }
         }
     }
 }
+
+/**
+ * The month each row falls in, which decides where hockey's headings land.
+ *
+ * A bye has no date of its own, so it joins the month of the game before it, or of the one after when it opens the
+ * season - the place a reader looks for it.
+ */
+private fun monthsByEntry(entries: List<NflSeasonEntry>): List<Month?> {
+    val direct = entries.map { entry -> (entry as? NflSeasonEntry.Game)?.game?.date?.let(::monthOf) }
+    // Fill each bye from the nearest dated row before it, then from the nearest one after it.
+    var carried: Month? = null
+    val forward =
+        direct.map { month ->
+            if (month != null) carried = month
+            month ?: carried
+        }
+    carried = null
+    val backward =
+        direct
+            .asReversed()
+            .map { month ->
+                if (month != null) carried = month
+                month ?: carried
+            }.asReversed()
+    return forward.zip(backward) { before, after -> before ?: after }
+}
+
+private fun monthOf(date: String): Month? = runCatching { LocalDate.parse(date).month }.getOrNull()
 
 @Composable
 private fun ByeRow(week: Int) {
@@ -269,6 +330,7 @@ private fun GameRow(
     teamKey: TeamKey,
     zone: ZoneId,
     locale: Locale,
+    isNext: Boolean,
 ) {
     val game = entry.game
     val home = game.home.key == teamKey
@@ -293,6 +355,14 @@ private fun GameRow(
                 // date alone would squeeze the matchup out of the row.
                 val kickoff = game.startTimeUtc?.takeIf { result == FootballResult.Unplayed }
                 val parts = kickoff?.let { kickoffParts(it, zone, locale) }
+                if (isNext) {
+                    Text(
+                        text = stringResource(R.string.team_schedule_next),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Roux.accents.signature,
+                    )
+                }
                 if (parts != null) {
                     Text(
                         text = parts.first,

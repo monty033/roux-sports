@@ -24,6 +24,8 @@ data class NflScheduleTeamDto(
     val abbreviation: String? = null,
     val displayName: String? = null,
     val name: String? = null,
+    val nickname: String? = null,
+    val shortDisplayName: String? = null,
     val location: String? = null,
     val logo: String? = null,
     val logoDark: String? = null,

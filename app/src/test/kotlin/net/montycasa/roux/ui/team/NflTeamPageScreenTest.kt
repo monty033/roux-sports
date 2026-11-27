@@ -100,6 +100,32 @@ class NflTeamPageScreenTest {
     }
 
     @Test
+    fun theScheduleIsReadInMonthsAsHockeysIs() {
+        show(NflTeamPageFixtures.buffalo())
+
+        // Hockey's list opens each month with a heading; football's did not, which is most of why the two pages read
+        // differently even once the rows matched.
+        rule.onNodeWithText("September", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun theNextGameIsMarkedInWords() {
+        show(NflTeamPageFixtures.buffalo())
+
+        rule.onNodeWithText("Next", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun anOpponentIsNamedByTheFeedAndNotByAnotherLeague() {
+        // The football feed states most clubs only in `nickname`; before the adapter read it the page fell through to a
+        // table that knows hockey alone, so Detroit was printed as the Red Wings.
+        show(NflTeamPageFixtures.buffalo())
+
+        rule.onAllNodesWithText("Red Wings", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        rule.onAllNodesWithText("Sabres", substring = true, useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
     fun aFailedRosterOffersTheSharedRetry() {
         show(NflTeamPageFixtures.buffalo().copy(roster = null, rosterError = LoadError.Network))
 

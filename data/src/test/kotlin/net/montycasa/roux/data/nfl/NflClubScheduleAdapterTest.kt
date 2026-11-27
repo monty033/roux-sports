@@ -51,6 +51,39 @@ class NflClubScheduleAdapterTest {
         }
     }
 
+    /**
+     * The payload states the club in `nickname` for every club but one, and in `name` for that one.
+     *
+     * Reading `name` alone left eighteen of nineteen opponents without a club name, and the page then asked a shared
+     * table for one - a table that only knows hockey, so Detroit came back as the Red Wings.
+     */
+    @Test
+    fun everyOpponentIsNamedByTheFeed() {
+        val buffalo = schedule("buf")
+
+        for (game in buffalo.games()) {
+            for (club in listOf(game.game.home, game.game.away)) {
+                assertTrue("${club.abbrev} states its club name", club.shortName != null)
+            }
+        }
+    }
+
+    @Test
+    fun aClubThatStatesOnlyItsNicknameIsStillNamed() {
+        // Detroit's payload leaves `name` empty and states Lions in `nickname`; Buffalo states name = "Bills".
+        val buffaloKey = schedule("buf").team.key
+        val opponents =
+            schedule("buf")
+                .games()
+                .flatMap { listOf(it.game.home, it.game.away) }
+                .filter { it.key != buffaloKey }
+                .associateBy { it.abbrev }
+
+        assertEquals("Lions", opponents.getValue("DET").shortName)
+        assertEquals("Texans", opponents.getValue("HOU").shortName)
+        assertEquals("Bills", schedule("buf").team.shortName)
+    }
+
     @Test
     fun theByeIsTheWeekNoGameOccupies() {
         // The three captures put the bye in three different weeks, so a hardcoded week cannot pass.
