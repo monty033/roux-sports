@@ -278,11 +278,25 @@ class NflStandingsScreenTest {
         NflStandingsTab.entries.forEach { tab ->
             shown.value = conference(tab)
             rule.waitForIdle()
-            // The conference strip is the one primary control; the league page has none to offer.
-            val primaries = if (tab == NflStandingsTab.League) emptyArray() else arrayOf("nfl.standings.conference")
+            // Division / Conference / League is the page's main choice, so it is the one primary control on every
+            // tab; the conference strip is the second choice and is drawn as the sub-nav.
+            val primaries = arrayOf("nfl.standings.tab")
             // The bar the test reserves declares its own three, which the screen is audited against.
             rule.assertPrimaryControlsReachable(*(primaries + arrayOf("test.nav.Scores", "test.nav.Standings", "test.nav.Teams")))
         }
+    }
+
+    @Test
+    fun theMainChoiceIsDrawnAsChipsAndSitsBelowTheConferenceStrip() {
+        launch(conference(NflStandingsTab.Conference))
+
+        // Hockey's order, and hockey's styling: the narrow choice (conference) is the outlined sub-nav above, the main
+        // choice is filled chips at the bottom. It was reversed - the main choice wore the outline.
+        val conferenceTop =
+            rule.onNodeWithTag("nfl.standings.conference", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+        val tabTop = rule.onNodeWithTag("nfl.standings.tab", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+        assertTrue("conference strip sits above the main choice", conferenceTop < tabTop)
+        rule.onNodeWithTag("nfl.standings.tab.Conference").assertIsSelected()
     }
 
     @Test

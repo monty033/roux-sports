@@ -54,6 +54,7 @@ import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.ui.common.RetryButton
 import net.montycasa.roux.ui.common.StaleBanner
 import net.montycasa.roux.ui.common.SubNavigationRow
+import net.montycasa.roux.ui.common.TabChips
 import net.montycasa.roux.ui.reach.listRow
 import net.montycasa.roux.ui.reach.primaryControl
 import net.montycasa.roux.ui.reach.reachTarget
@@ -164,22 +165,26 @@ fun NflStandingsScreen(
                 }
             }
         }
-        SubNavigationRow(
-            entries = NflStandingsTab.entries,
-            selected = state.tab,
-            onSelect = onSelectTab,
-            tagPrefix = "nfl.standings.tab",
-            modifier = Modifier.padding(horizontal = 16.dp).heightIn(min = 48.dp),
-            label = { tab ->
-                stringResource(
-                    when (tab) {
-                        NflStandingsTab.Division -> R.string.standings_division
-                        NflStandingsTab.Conference -> R.string.standings_conference
-                        NflStandingsTab.League -> R.string.standings_league
-                    },
-                )
-            },
-        )
+        // The conference is the page's second choice, so it takes the sub-nav's outline - the same ordering hockey's
+        // standings uses, where the narrower choice sits above the main one.
+        if (state.tab != NflStandingsTab.League) {
+            SubNavigationRow(
+                entries = NflConference.entries,
+                selected = state.conference,
+                onSelect = onSelectConference,
+                tagPrefix = "nfl.standings.conference",
+                modifier =
+                    Modifier
+                        .padding(horizontal = 16.dp)
+                        .heightIn(min = 48.dp)
+                        .testTag("nfl.standings.conference"),
+                label = { conference ->
+                    stringResource(
+                        if (conference == NflConference.AFC) R.string.nfl_standings_afc else R.string.nfl_standings_nfc,
+                    )
+                },
+            )
+        }
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             when {
                 state.stale != null -> {
@@ -203,10 +208,24 @@ fun NflStandingsScreen(
                 }
             }
         }
-        // The league page is every club, so there is no conference to choose there and the switcher leaves.
-        if (state.tab != NflStandingsTab.League) {
-            ConferenceSwitcher(state.conference, onSelectConference)
-        }
+        // Division / Conference / League is the page's main choice and sits at the bottom, drawn as filled chips the
+        // way hockey draws Eastern / Western / League. It was the other way round: the main choice wore the sub-nav's
+        // outline and the conference wore the chips.
+        TabChips(
+            entries = NflStandingsTab.entries,
+            selected = state.tab,
+            onSelect = onSelectTab,
+            tagPrefix = "nfl.standings.tab",
+            label = { tab ->
+                stringResource(
+                    when (tab) {
+                        NflStandingsTab.Division -> R.string.standings_division
+                        NflStandingsTab.Conference -> R.string.standings_conference
+                        NflStandingsTab.League -> R.string.standings_league
+                    },
+                )
+            },
+        )
     }
 }
 
