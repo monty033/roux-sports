@@ -32,6 +32,7 @@ import net.montycasa.roux.data.repo.gameDetailRepository
 import net.montycasa.roux.data.repo.leagueStatsRepository
 import net.montycasa.roux.data.repo.nflClubRosterRepository
 import net.montycasa.roux.data.repo.nflClubScheduleRepository
+import net.montycasa.roux.data.repo.nflClubStatisticsRepository
 import net.montycasa.roux.data.repo.nflGameDetailRepository
 import net.montycasa.roux.data.repo.nflPlayerRepository
 import net.montycasa.roux.data.repo.nflScoresRepository
@@ -47,6 +48,7 @@ import net.montycasa.roux.domain.repo.GameDetailRepository
 import net.montycasa.roux.domain.repo.LeagueStatsRepository
 import net.montycasa.roux.domain.repo.NflClubRosterRepository
 import net.montycasa.roux.domain.repo.NflClubScheduleRepository
+import net.montycasa.roux.domain.repo.NflClubStatisticsRepository
 import net.montycasa.roux.domain.repo.NflGameDetailRepository
 import net.montycasa.roux.domain.repo.NflPlayerRepository
 import net.montycasa.roux.domain.repo.NflStandingsRepository
@@ -259,6 +261,10 @@ class AppContainer(
 
     /** One club's football roster, on its own cache kind so a roster refresh cannot evict that club's season. */
     val nflRoster: NflClubRosterRepository = nflClubRosterRepository(api = espnApi, cache = cache, clock = clock)
+
+    /** One club's football statistics, keyed by league, club and season for the Team Stats tab. */
+    val nflTeamStatistics: NflClubStatisticsRepository =
+        nflClubStatisticsRepository(api = espnApi, cache = cache, clock = clock)
 
     /** One football game's summary, keyed by ESPN event id on its own cache kind. */
     val nflGameDetail: NflGameDetailRepository = nflGameDetailRepository(api = espnApi, cache = cache, clock = clock)

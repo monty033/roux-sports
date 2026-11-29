@@ -60,7 +60,7 @@ internal class ClubStatsRepositoryImpl(
         season: String,
     ): SeasonRead<ClubStats> =
         load(
-            key = CacheKey(CacheKind.ClubStats, "$abbrev-$season"),
+            key = CacheKey(CacheKind.ClubStatistics, "$abbrev-$season"),
             maxAge = FreshnessPolicy.clubStatsMaxAge(),
             fetch = { api.clubStats(abbrev, season, GAME_TYPE) },
             parse = { ClubStatsAdapter.parse(it, season) },

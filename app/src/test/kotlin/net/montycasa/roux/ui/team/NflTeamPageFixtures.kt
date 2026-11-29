@@ -9,6 +9,9 @@ import net.montycasa.roux.domain.model.NflClubSchedule
 import net.montycasa.roux.domain.model.NflPlayerStatus
 import net.montycasa.roux.domain.model.NflRosterPlayer
 import net.montycasa.roux.domain.model.NflSeasonEntry
+import net.montycasa.roux.domain.model.NflStatCategory
+import net.montycasa.roux.domain.model.NflStatLine
+import net.montycasa.roux.domain.model.NflTeamStatistics
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
 import kotlin.time.Instant
@@ -40,6 +43,53 @@ internal object NflTeamPageFixtures {
             loading = false,
             roster = roster(),
             rosterLoading = false,
+            statistics = statistics(),
+            statisticsLoading = false,
+        )
+
+    /**
+     * Two of the feed's eleven categories, built from its shape: a percentage with a per-game value, a compound with
+     * none, and a plain count. The tab must not need a hand-written list of the other nine to draw these.
+     */
+    internal fun statistics(): NflTeamStatistics =
+        NflTeamStatistics(
+            team = TeamRef(BILLS, name = "Buffalo Bills"),
+            seasonLabel = "2026",
+            categories =
+                listOf(
+                    NflStatCategory(
+                        name = "passing",
+                        displayName = "Passing",
+                        stats =
+                            listOf(
+                                NflStatLine(
+                                    label = "Completion Percentage",
+                                    abbreviation = "CMP%",
+                                    value = "63.3",
+                                    perGameValue = "62.541",
+                                ),
+                                NflStatLine(
+                                    label = "Comp-Att",
+                                    abbreviation = "CMP-ATT",
+                                    value = "205-324",
+                                    perGameValue = null,
+                                ),
+                            ),
+                    ),
+                    NflStatCategory(
+                        name = "rushing",
+                        displayName = "Rushing",
+                        stats =
+                            listOf(
+                                NflStatLine(
+                                    label = "Rushing Attempts",
+                                    abbreviation = "ATT",
+                                    value = "270",
+                                    perGameValue = "24.545",
+                                ),
+                            ),
+                    ),
+                ),
         )
 
     private fun season(): NflClubSchedule =

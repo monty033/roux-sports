@@ -25,9 +25,10 @@ enum class CacheKind(
     // covers every club without letting an old capture displace the one being read.
     ClubRoster(32, "club-roster"),
 
-    // One club-stats entry per club and season, so the Stats tab has its own cache rather than
-    // sharing (or evicting) the roster or schedule entry.
-    ClubStats(32, "club-stats"),
+    // One club-stats entry per league, club and season, so a club's Stats tab has its own cache
+    // rather than sharing (or evicting) its roster or schedule entry. Both leagues file here; the
+    // league-qualified key is what keeps an NFL club from reading an NHL club's numbers.
+    ClubStatistics(32, "club-stats"),
 
     // One entry per season and game type for the whole league. Two entries cover the season boundary:
     // the one being read and the one before it, so a new season does not evict the table still shown.

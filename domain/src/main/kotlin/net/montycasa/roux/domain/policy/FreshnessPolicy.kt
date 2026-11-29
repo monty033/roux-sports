@@ -72,6 +72,12 @@ object FreshnessPolicy {
     val nflRosterAge: Duration = 6.hours
 
     /**
+     * A football club's statistics move after a game, but the feed compiles its totals overnight. Six hours matches the
+     * schedule and roster, so moving between the club page's tabs does not ask the feed twice for the same visit.
+     */
+    val nflTeamStatsAge: Duration = 6.hours
+
+    /**
      * A football player's profile changes after a game, not during one, and the feed compiles its totals overnight. A
      * day keeps a player page from asking twice in a visit while still picking up the next game's numbers.
      */
@@ -178,6 +184,9 @@ object FreshnessPolicy {
 
     /** The football roster's six-hour window, matching the club schedule. */
     fun nflRosterMaxAge(): Duration = nflRosterAge
+
+    /** The football club statistics tab's six-hour window, independent of the schedule and roster. */
+    fun nflTeamStatsMaxAge(): Duration = nflTeamStatsAge
 
     /** A football player's daily window. */
     fun nflPlayerMaxAge(): Duration = nflPlayerAge

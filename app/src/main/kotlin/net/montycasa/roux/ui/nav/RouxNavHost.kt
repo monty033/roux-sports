@@ -742,7 +742,7 @@ private fun NflTeamPageDestination(
             factory =
                 viewModelFactory {
                     initializer {
-                        NflTeamPageViewModel(container.nflSchedule, container.nflRoster, teamKey)
+                        NflTeamPageViewModel(container.nflSchedule, container.nflRoster, container.nflTeamStatistics, teamKey)
                     }
                 },
         )
@@ -752,6 +752,7 @@ private fun NflTeamPageDestination(
         onBack = onBack,
         onRetry = page::refresh,
         onRosterRetry = page::refreshRoster,
+        onStatsRetry = page::refreshStatistics,
         onPlayerClick = onPlayerClick,
     )
 }
