@@ -187,10 +187,15 @@ fun NflStandingsScreen(
                 // sizes: then the whole table slides sideways as one piece, so a header never drifts from its numbers.
                 val needed = columns.total + IDENTITY_MIN
                 val tableWidth = if (needed > maxWidth) needed else maxWidth
+                val sideways = rememberScrollState()
                 Column(
-                    Modifier.fillMaxSize().horizontalScroll(rememberScrollState()).then(
-                        if (pageState.tab == state.tab) Modifier.testTag("nfl.standings.scroll") else Modifier,
-                    ),
+                    Modifier
+                        .fillMaxSize()
+                        // A sideways-scrolling table takes horizontal drags for itself, so it only gets them when it
+                        // has somewhere to go. Otherwise the pager never sees a full drag and takes a longer swipe to
+                        // turn a page than the hockey page, which has nothing competing for the gesture.
+                        .then(if (needed > maxWidth) Modifier.horizontalScroll(sideways) else Modifier)
+                        .then(if (pageState.tab == state.tab) Modifier.testTag("nfl.standings.scroll") else Modifier),
                 ) {
                     NflHeader(
                         columns,

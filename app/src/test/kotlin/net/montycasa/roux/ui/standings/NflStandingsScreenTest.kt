@@ -323,6 +323,20 @@ class NflStandingsScreenTest {
     }
 
     @Test
+    fun aShortSwipeTurnsThePageAsItDoesOnHockey() {
+        launchLive(NflStandingsTab.Division)
+
+        // A third of the screen, not the whole width: the table only competes for horizontal drags when it actually
+        // has to scroll sideways, so a swipe as short as the hockey page accepts must turn this page too.
+        rule.onRoot().performTouchInput {
+            swipeLeft(startX = right - 20f, endX = right - 140f, durationMillis = 100)
+        }
+        rule.waitForIdle()
+
+        assertEquals(listOf(NflStandingsTab.Conference), tabs)
+    }
+
+    @Test
     fun aBackwardSwipeOnTheFirstTabDoesNothing() {
         launchLive(NflStandingsTab.Division)
 
