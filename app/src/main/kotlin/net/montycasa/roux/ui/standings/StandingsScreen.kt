@@ -52,6 +52,7 @@ import net.montycasa.roux.domain.policy.StandingsView
 import net.montycasa.roux.ui.common.RetryButton
 import net.montycasa.roux.ui.common.StaleBanner
 import net.montycasa.roux.ui.common.SubNavigationRow
+import net.montycasa.roux.ui.common.TabChips
 import net.montycasa.roux.ui.nav.NavSwipe
 import net.montycasa.roux.ui.reach.listRow
 import net.montycasa.roux.ui.reach.primaryControl
@@ -59,7 +60,8 @@ import net.montycasa.roux.ui.reach.reachTarget
 import net.montycasa.roux.ui.scores.TeamLogo
 import net.montycasa.roux.ui.theme.Roux
 
-private const val VIEW_SETTLE_MILLIS = 360
+/** How long the standings pager takes to settle on the next page. Shared with the football page, which pages the same way. */
+internal const val VIEW_SETTLE_MILLIS = 360
 
 /** A standings row now opens the club, so it carries the minimum touch target rather than the old 30 dp. */
 private val ROW_HEIGHT = 48.dp
@@ -320,57 +322,23 @@ fun StandingsScreen(
                 }
             }
         }
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .heightIn(min = 56.dp)
-                .selectableGroup()
-                .primaryControl("standings.view", frequent = true),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            StandingsView.entries.forEach { view ->
-                val selected = view == shown.first
-                Surface(
-                    // The date strip's selected treatment, so a chosen view looks chosen on both screens.
-                    color = if (selected) Roux.accents.fill else MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = if (selected) Roux.accents.onFill else MaterialTheme.colorScheme.onSurfaceVariant,
-                    shape = CHIP_SHAPE,
-                    border =
-                        BorderStroke(
-                            1.dp,
-                            if (selected) Roux.accents.fill else MaterialTheme.colorScheme.outline,
-                        ),
-                    modifier =
-                        Modifier
-                            .weight(1f)
-                            .heightIn(min = 56.dp)
-                            // Tapping a conference keeps the ranking you were reading, so the strip and the swipe
-                            // stay one list rather than two independent axes.
-                            .selectable(selected, role = Role.Tab, onClick = { onSelect(view, state.mode) })
-                            .testTag("standings.view.$view"),
-                ) {
-                    Column(
-                        Modifier.padding(vertical = 8.dp),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text(
-                            stringResource(
-                                when (view) {
-                                    StandingsView.Eastern -> R.string.standings_eastern
-                                    StandingsView.Western -> R.string.standings_western
-                                    StandingsView.League -> R.string.standings_league
-                                },
-                            ),
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
+        // The conference choice is this page's main choice, so it is drawn as filled chips - hockey's control - and a
+        // second choice on the same page is left to SubNavigationRow's outline.
+        TabChips(
+            entries = StandingsView.entries,
+            selected = shown.first,
+            onSelect = { view -> onSelect(view, state.mode) },
+            tagPrefix = "standings.view",
+            label = { view ->
+                stringResource(
+                    when (view) {
+                        StandingsView.Eastern -> R.string.standings_eastern
+                        StandingsView.Western -> R.string.standings_western
+                        StandingsView.League -> R.string.standings_league
+                    },
+                )
+            },
+        )
     }
 }
 

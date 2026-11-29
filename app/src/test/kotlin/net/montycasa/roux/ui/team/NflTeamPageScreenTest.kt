@@ -1,10 +1,15 @@
 package net.montycasa.roux.ui.team
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -12,6 +17,11 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.model.ClubGame
 import net.montycasa.roux.domain.model.GameId
@@ -37,7 +47,7 @@ import kotlin.time.Instant
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "en-rUS-w411dp-h923dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-class NflTeamPageTest {
+class NflTeamPageScreenTest {
     @get:Rule
     val rule = createComposeRule()
 
@@ -67,9 +77,63 @@ class NflTeamPageTest {
         show(NflTeamPageUiState(teamKey = bills, team = TeamRef(bills, name = "Buffalo Bills"), season = season(), loading = false))
 
         rule.onNodeWithTag("nflTeam.name").assertIsDisplayed()
-        rule.onNodeWithText("Buffalo Bills").assertIsDisplayed()
-        // Two wins, one loss, no tie: football writes the zero tie rather than dropping it.
-        rule.onNodeWithText("2-1-0 · 2026").assertIsDisplayed()
+        // The name is stated twice, as hockey's header states it: once as the small page title beside the back
+        // control and once as the card's title.
+        rule.onAllNodesWithText("Buffalo Bills").assertCountEquals(2)
+        // Two wins, one loss, no tie: football writes the zero tie rather than dropping it. The record and the season
+        // are two texts, as hockey's record and points are, so the line reads "2-1-0" then "2026".
+        rule.onNodeWithTag("nflTeam.record").assertTextEquals("2-1-0")
+        rule.onNodeWithTag("nflTeam.points").assertTextEquals("2026")
+    }
+
+    @Test
+    fun aFootballClubIsHeadedLikeAHockeyClub() {
+        show(NflTeamPageFixtures.buffalo())
+
+        rule.onNodeWithTag("nflTeam.header").assertIsDisplayed()
+        rule.onNodeWithTag("nflTeam.crest").assertWidthIsEqualTo(56.dp)
+        // Hockey's title, not the old flat row's titleLarge/SemiBold.
+        assertEquals(24.sp, textStyle("nflTeam.name").fontSize)
+        assertEquals(FontWeight.Bold, textStyle("nflTeam.name").fontWeight)
+        rule.onNodeWithTag("nflTeam.record").assertTextEquals("2-1-0")
+        rule.onNodeWithTag("nflTeam.points").assertTextEquals("2026")
+    }
+
+    @Test
+    fun theScheduleIsReadInMonthsAsHockeysIs() {
+        show(NflTeamPageFixtures.buffalo())
+
+        // Hockey's list opens each month with a heading; football's did not, which is most of why the two pages read
+        // differently even once the rows matched.
+        rule.onNodeWithText("September", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun theNextGameIsMarkedInWords() {
+        show(NflTeamPageFixtures.buffalo())
+
+        rule.onNodeWithText("Next", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun anOpponentIsNamedByTheFeedAndNotByAnotherLeague() {
+        // The football feed states most clubs only in `nickname`; before the adapter read it the page fell through to a
+        // table that knows hockey alone, so Detroit was printed as the Red Wings.
+        show(NflTeamPageFixtures.buffalo())
+
+        rule.onAllNodesWithText("Red Wings", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        rule.onAllNodesWithText("Sabres", substring = true, useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun aFailedRosterOffersTheSharedRetry() {
+        show(NflTeamPageFixtures.buffalo().copy(roster = null, rosterError = LoadError.Network))
+
+        rule.onNodeWithTag("nflTeam.tab.Roster").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("nflTeam.roster.failure").assertIsDisplayed()
+        rule.onNodeWithTag("nflTeam.rosterRetry").assertExists()
     }
 
     @Test
@@ -99,8 +163,24 @@ class NflTeamPageTest {
     fun anUnplayedGameStatesItsKickoffAndNoScore() {
         show(NflTeamPageUiState(teamKey = bills, team = TeamRef(bills), season = season(), loading = false))
 
-        // 17:00Z on 13 September is 1:00 PM in New York, which is where the reader is.
-        rule.onNode(hasText("Sun, Sep 13 · 1:00 PM")).assertIsDisplayed()
+        // 17:00Z on 13 September is 1:00 PM in New York, which is where the reader is. The day sits above the time,
+        // the way hockey stacks a kickoff, because the whole date on one line squeezed the opponent out of the row.
+        rule.onNode(hasText("Sun, Sep 13")).assertIsDisplayed()
+        rule.onNodeWithTag("nflTeam.result.4").assertTextEquals("1:00 PM")
+    }
+
+    @Test
+    // The phone window the screenshot matrix uses: the row is narrow enough that a one-line kickoff squeezes the
+    // matchup, which is the defect this pins. At 411 dp the same code fits and the test could not see it.
+    @Config(sdk = [35], qualifiers = "en-rUS-w320dp-h923dp-mdpi")
+    fun anUnplayedGameStillNamesItsOpponent() {
+        show(NflTeamPageUiState(teamKey = bills, team = TeamRef(bills), season = season(), loading = false))
+
+        // The date used to take the row's whole width and ellipsise the matchup to nothing.
+        rule.onNodeWithTag("nflTeam.game.4").assertIsDisplayed()
+        rule.onNodeWithTag("nflTeam.game.4.name").assertTextEquals("vs Chiefs")
+        // Width is the property that changed: the date used to take the row and the matchup was cut to an ellipsis.
+        rule.onNodeWithTag("nflTeam.game.4.name").assertWidthIsAtLeast(60.dp)
     }
 
     @Test
@@ -201,6 +281,14 @@ class NflTeamPageTest {
         assertEquals("Sun, Sep 13 · 10:00 AM", kickoffLabel(instant, ZoneId.of("America/Los_Angeles"), Locale.US))
     }
 
+    private fun textStyle(tag: String) = textLayout(rule.onNodeWithTag(tag)).layoutInput.style
+
+    private fun textLayout(node: androidx.compose.ui.test.SemanticsNodeInteraction): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single()
+    }
+
     private fun season(): NflClubSchedule =
         NflClubSchedule(
             seasonYear = 2026,
@@ -217,6 +305,15 @@ class NflTeamPageTest {
                 ),
         )
 
+    private val nicknames =
+        mapOf(
+            "BUF" to "Bills",
+            "HOU" to "Texans",
+            "MIA" to "Dolphins",
+            "KC" to "Chiefs",
+            "NYJ" to "Jets",
+        )
+
     private fun game(
         home: String,
         away: String,
@@ -229,8 +326,9 @@ class NflTeamPageTest {
             id = GameId(League.NFL, "$home-$away"),
             date = "2026-09-13",
             startTimeUtc = Instant.parse("2026-09-13T17:00:00Z"),
-            home = TeamRef(TeamKey(League.NFL, home)),
-            away = TeamRef(TeamKey(League.NFL, away)),
+            // The feed states a nickname beside the code, and a matchup reads like hockey's because of it.
+            home = TeamRef(TeamKey(League.NFL, home), shortName = nicknames[home]),
+            away = TeamRef(TeamKey(League.NFL, away), shortName = nicknames[away]),
             state = state,
             finished = finished,
             homeScore = homeScore,

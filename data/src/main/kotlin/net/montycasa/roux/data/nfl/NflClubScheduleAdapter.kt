@@ -128,7 +128,10 @@ internal object NflClubScheduleAdapter {
         return TeamRef(
             key = TeamKey(League.NFL, abbreviation),
             name = displayName?.takeIf { it.isNotBlank() },
-            shortName = name?.takeIf { it.isNotBlank() },
+            // The nickname, and only then the club field or the short display name: the payload states "Texans" in
+            // `nickname` and leaves `name` empty for most clubs, so reading `name` alone left the row with no club name
+            // to print and sent the page looking for one elsewhere.
+            shortName = listOfNotNull(nickname, name, shortDisplayName).firstOrNull { it.isNotBlank() },
             logoUrl = logo?.takeIf { it.isOnArtworkHost() },
         )
     }

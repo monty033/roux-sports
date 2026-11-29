@@ -120,6 +120,8 @@ internal object NflStandingsFixtures {
                 onRefresh = {},
                 onSelectTab = onSelectTab,
                 onSelectConference = onSelectConference,
+                // What the view model answers from its cache, so a neighbouring page can be slid into view.
+                tablesForTab = { tab -> state(tab, state.conference).tables },
                 modifier = Modifier.padding(insets),
                 onTeamClick = onTeamClick,
                 now = now,

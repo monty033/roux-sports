@@ -19,7 +19,11 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -278,11 +282,81 @@ class NflStandingsScreenTest {
         NflStandingsTab.entries.forEach { tab ->
             shown.value = conference(tab)
             rule.waitForIdle()
-            // The conference strip is the one primary control; the league page has none to offer.
-            val primaries = if (tab == NflStandingsTab.League) emptyArray() else arrayOf("nfl.standings.conference")
+            // Division / Conference / League is the page's main choice, so it is the one primary control on every
+            // tab; the conference strip is the second choice and is drawn as the sub-nav.
+            val primaries = arrayOf("nfl.standings.tab")
             // The bar the test reserves declares its own three, which the screen is audited against.
             rule.assertPrimaryControlsReachable(*(primaries + arrayOf("test.nav.Scores", "test.nav.Standings", "test.nav.Teams")))
         }
+    }
+
+    /** A page whose selection really moves, as the view model's does, so a swipe can be followed by another. */
+    private fun launchLive(tab: NflStandingsTab) {
+        shown.value = conference(tab)
+        rule.setContent {
+            RouxTheme {
+                NflStandingsFixtures.Page(
+                    shown.value,
+                    onSelectTab = {
+                        tabs += it
+                        shown.value = conference(it, shown.value.conference)
+                    },
+                    onSelectConference = { conferences += it },
+                    onTeamClick = { opened += it },
+                )
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun aSwipeWalksTheTabsAsItWalksHockeysPages() {
+        launchLive(NflStandingsTab.Division)
+
+        // Division -> Conference -> League, one list walked in order, the way hockey's standings pager walks its pages.
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+
+        assertEquals(listOf(NflStandingsTab.Conference, NflStandingsTab.League), tabs)
+    }
+
+    @Test
+    fun aShortSwipeTurnsThePageAsItDoesOnHockey() {
+        launchLive(NflStandingsTab.Division)
+
+        // A third of the screen, not the whole width: the table only competes for horizontal drags when it actually
+        // has to scroll sideways, so a swipe as short as the hockey page accepts must turn this page too.
+        rule.onRoot().performTouchInput {
+            swipeLeft(startX = right - 20f, endX = right - 140f, durationMillis = 100)
+        }
+        rule.waitForIdle()
+
+        assertEquals(listOf(NflStandingsTab.Conference), tabs)
+    }
+
+    @Test
+    fun aBackwardSwipeOnTheFirstTabDoesNothing() {
+        launchLive(NflStandingsTab.Division)
+
+        rule.onRoot().performTouchInput { swipeRight() }
+        rule.waitForIdle()
+
+        assertEquals(emptyList<NflStandingsTab>(), tabs)
+    }
+
+    @Test
+    fun theMainChoiceIsDrawnAsChipsAndSitsBelowTheConferenceStrip() {
+        launch(conference(NflStandingsTab.Conference))
+
+        // Hockey's order, and hockey's styling: the narrow choice (conference) is the outlined sub-nav above, the main
+        // choice is filled chips at the bottom. It was reversed - the main choice wore the outline.
+        val conferenceTop =
+            rule.onNodeWithTag("nfl.standings.conference", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+        val tabTop = rule.onNodeWithTag("nfl.standings.tab", useUnmergedTree = true).getUnclippedBoundsInRoot().top
+        assertTrue("conference strip sits above the main choice", conferenceTop < tabTop)
+        rule.onNodeWithTag("nfl.standings.tab.Conference").assertIsSelected()
     }
 
     @Test
