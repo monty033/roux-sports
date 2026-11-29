@@ -3,6 +3,8 @@
 package net.montycasa.roux.ui.standings
 
 import androidx.annotation.StringRes
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +19,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -29,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,6 +61,7 @@ import net.montycasa.roux.ui.common.RetryButton
 import net.montycasa.roux.ui.common.StaleBanner
 import net.montycasa.roux.ui.common.SubNavigationRow
 import net.montycasa.roux.ui.common.TabChips
+import net.montycasa.roux.ui.nav.NavSwipe
 import net.montycasa.roux.ui.reach.listRow
 import net.montycasa.roux.ui.reach.primaryControl
 import net.montycasa.roux.ui.reach.reachTarget
@@ -127,6 +134,11 @@ fun NflStandingsScreen(
     onRefresh: () -> Unit,
     onSelectTab: (NflStandingsTab) -> Unit,
     onSelectConference: (NflConference) -> Unit,
+    /**
+     * What a tab draws from what has already been read, so a page can be slid into view before it is selected. The
+     * state only carries the selected tab's tables.
+     */
+    tablesForTab: (NflStandingsTab) -> List<NflStandingTable>,
     modifier: Modifier = Modifier,
     onTeamClick: (TeamKey) -> Unit = {},
     /**
@@ -135,39 +147,95 @@ fun NflStandingsScreen(
      */
     now: Instant = Clock.System.now(),
 ) {
+    val pages = NflStandingsTab.entries
+    val selectedPage = pages.indexOf(state.tab).coerceAtLeast(0)
+    // Swiping walks the three tabs, exactly as it walks hockey's standings pages. Reading a tab is free once it has
+    // arrived - the view model keeps every table it has read - so a swipe moves the table rather than a spinner.
+    val pager = rememberPagerState(initialPage = selectedPage) { pages.size }
+    LaunchedEffect(selectedPage) {
+        if (pager.currentPage != selectedPage) pager.scrollToPage(selectedPage)
+    }
+    LaunchedEffect(pager.settledPage) {
+        pages.getOrNull(pager.settledPage)?.takeIf { it != state.tab }?.let(onSelectTab)
+    }
+    // The chips follow the page the gesture is committing to, not the one it has finished settling on.
+    val shownTab = pages[(if (pager.isScrollInProgress) pager.targetPage else pager.currentPage).coerceIn(0, pages.lastIndex)]
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp)) {
-            val columns = rememberColumnWidths(state.tables)
-            // The table is as wide as the viewport unless the columns need more, which is the case at large type sizes:
-            // then the whole table slides sideways as one piece, so a header never drifts away from its numbers.
-            val needed = columns.total + IDENTITY_MIN
-            val tableWidth = if (needed > maxWidth) needed else maxWidth
-            Column(Modifier.fillMaxSize().horizontalScroll(rememberScrollState()).testTag("nfl.standings.scroll")) {
-                NflHeader(columns, Modifier.width(tableWidth).heightIn(min = 32.dp).testTag("nfl.standings.header"))
-                Spacer(Modifier.height(8.dp))
-                PullToRefreshBox(
-                    state.isRefreshing,
-                    onRefresh,
-                    Modifier
-                        .weight(1f)
-                        .width(tableWidth)
-                        .testTag("nfl.standings.refresh")
-                        .reachTarget("nfl.standings.refresh"),
+        HorizontalPager(
+            state = pager,
+            // Off, horizontal drags belong to the shell's pager, exactly as they do on the hockey page.
+            userScrollEnabled = !NavSwipe.TURNS_PAGES,
+            flingBehavior =
+                PagerDefaults.flingBehavior(
+                    state = pager,
+                    snapAnimationSpec = tween(durationMillis = VIEW_SETTLE_MILLIS, easing = FastOutSlowInEasing),
+                ),
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { page ->
+            val tabsPage = pages[page]
+            // A neighbouring page draws what has already been read; the selected one also owns the loading, failure
+            // and refresh furniture, which is why only it carries the tags the suite queries.
+            val pageState =
+                if (tabsPage == state.tab) {
+                    state
+                } else {
+                    state.copy(tab = tabsPage, tables = tablesForTab(tabsPage), loading = false, error = null)
+                }
+            BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                val columns = rememberColumnWidths(pageState.tables)
+                // The table is as wide as the viewport unless the columns need more, which is the case at large type
+                // sizes: then the whole table slides sideways as one piece, so a header never drifts from its numbers.
+                val needed = columns.total + IDENTITY_MIN
+                val tableWidth = if (needed > maxWidth) needed else maxWidth
+                Column(
+                    Modifier.fillMaxSize().horizontalScroll(rememberScrollState()).then(
+                        if (pageState.tab == state.tab) Modifier.testTag("nfl.standings.scroll") else Modifier,
+                    ),
                 ) {
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("nfl.standings.list"),
-                        // Rows sit close together on purpose: they are text, so the rhythm is set by legibility, with
-                        // the 48 dp row height keeping them at the touch floor.
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    NflHeader(
+                        columns,
+                        Modifier.width(tableWidth).heightIn(min = 32.dp).then(
+                            if (pageState.tab ==
+                                state.tab
+                            ) {
+                                Modifier.testTag("nfl.standings.header")
+                            } else {
+                                Modifier
+                            },
+                        ),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    PullToRefreshBox(
+                        state.isRefreshing && pageState.tab == state.tab,
+                        onRefresh,
+                        Modifier
+                            .weight(1f)
+                            .width(tableWidth)
+                            .then(
+                                if (pageState.tab == state.tab) {
+                                    Modifier.testTag("nfl.standings.refresh").reachTarget("nfl.standings.refresh")
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     ) {
-                        NflTables(state, columns, onTeamClick)
+                        Column(
+                            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).then(
+                                if (pageState.tab == state.tab) Modifier.testTag("nfl.standings.list") else Modifier,
+                            ),
+                            // Rows sit close together on purpose: they are text, so the rhythm is set by legibility,
+                            // with the 48 dp row height keeping them at the touch floor.
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            NflTables(pageState, columns, onTeamClick)
+                        }
                     }
                 }
             }
         }
         // The conference is the page's second choice, so it takes the sub-nav's outline - the same ordering hockey's
         // standings uses, where the narrower choice sits above the main one.
-        if (state.tab != NflStandingsTab.League) {
+        if (shownTab != NflStandingsTab.League) {
             SubNavigationRow(
                 entries = NflConference.entries,
                 selected = state.conference,
@@ -213,7 +281,7 @@ fun NflStandingsScreen(
         // outline and the conference wore the chips.
         TabChips(
             entries = NflStandingsTab.entries,
-            selected = state.tab,
+            selected = shownTab,
             onSelect = onSelectTab,
             tagPrefix = "nfl.standings.tab",
             label = { tab ->

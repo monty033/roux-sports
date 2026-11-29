@@ -799,6 +799,7 @@ private fun NflStandingsDestination(onTeamClick: (TeamKey) -> Unit) {
         onRefresh = standings::refresh,
         onSelectTab = standings::selectTab,
         onSelectConference = standings::selectConference,
+        tablesForTab = standings::tablesFor,
         onTeamClick = onTeamClick,
     )
 }

@@ -70,6 +70,15 @@ class NflStandingsViewModel(
         refresh()
     }
 
+    /**
+     * What a tab would draw from the tables already read, without selecting it.
+     *
+     * The page slides three tabs sideways, so the two it is not showing still have to draw while the gesture is in
+     * flight. Reading a tab is free once it has arrived - the same cache [selectTab] switches from - so this answers
+     * from that cache and asks for nothing.
+     */
+    fun tablesFor(tab: NflStandingsTab): List<NflStandingTable> = shown(mutableState.value.copy(tab = tab)).tables
+
     fun selectTab(tab: NflStandingsTab) {
         mutableState.update { shown(it.copy(tab = tab)) }
         loadMissing()

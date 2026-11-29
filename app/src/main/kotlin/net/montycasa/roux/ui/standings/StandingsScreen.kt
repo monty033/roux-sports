@@ -60,7 +60,8 @@ import net.montycasa.roux.ui.reach.reachTarget
 import net.montycasa.roux.ui.scores.TeamLogo
 import net.montycasa.roux.ui.theme.Roux
 
-private const val VIEW_SETTLE_MILLIS = 360
+/** How long the standings pager takes to settle on the next page. Shared with the football page, which pages the same way. */
+internal const val VIEW_SETTLE_MILLIS = 360
 
 /** A standings row now opens the club, so it carries the minimum touch target rather than the old 30 dp. */
 private val ROW_HEIGHT = 48.dp

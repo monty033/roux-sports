@@ -19,7 +19,11 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
@@ -284,6 +288,48 @@ class NflStandingsScreenTest {
             // The bar the test reserves declares its own three, which the screen is audited against.
             rule.assertPrimaryControlsReachable(*(primaries + arrayOf("test.nav.Scores", "test.nav.Standings", "test.nav.Teams")))
         }
+    }
+
+    /** A page whose selection really moves, as the view model's does, so a swipe can be followed by another. */
+    private fun launchLive(tab: NflStandingsTab) {
+        shown.value = conference(tab)
+        rule.setContent {
+            RouxTheme {
+                NflStandingsFixtures.Page(
+                    shown.value,
+                    onSelectTab = {
+                        tabs += it
+                        shown.value = conference(it, shown.value.conference)
+                    },
+                    onSelectConference = { conferences += it },
+                    onTeamClick = { opened += it },
+                )
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun aSwipeWalksTheTabsAsItWalksHockeysPages() {
+        launchLive(NflStandingsTab.Division)
+
+        // Division -> Conference -> League, one list walked in order, the way hockey's standings pager walks its pages.
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+
+        assertEquals(listOf(NflStandingsTab.Conference, NflStandingsTab.League), tabs)
+    }
+
+    @Test
+    fun aBackwardSwipeOnTheFirstTabDoesNothing() {
+        launchLive(NflStandingsTab.Division)
+
+        rule.onRoot().performTouchInput { swipeRight() }
+        rule.waitForIdle()
+
+        assertEquals(emptyList<NflStandingsTab>(), tabs)
     }
 
     @Test
