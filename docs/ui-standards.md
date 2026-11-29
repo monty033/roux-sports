@@ -1,0 +1,145 @@
+# Cross-sport UI standards
+
+How a screen should look and behave in this app, whichever sport it is showing.
+
+**Hockey is the reference.** Where two sports disagree, hockey wins — its measurements, its wording, its control
+hierarchy, its gesture — and the other sport is changed to match. This is not a preference for age: hockey's screens
+carry years of device review, and every disagreement resolved by averaging produces a third design that belongs to
+neither. If a rule below is wrong, change the rule; do not diverge quietly in one league.
+
+Sport-specific *content* is expected. Football groups a season by week and hockey by month; football has no points
+column and no overtime-loss column; the number of divisions differs. Content follows the feed and the sport. Formula,
+hooks are listed under [Where a sport may differ](#where-a-sport-may-differ).
+
+---
+
+## 1. Identity: a club or a game belongs to one league
+
+- Every club is a `TeamKey(league, abbrev)` and every game is a league-qualified `GameId`. Ten abbreviations name a
+  club in both leagues (`BUF`, `DET`, `CHI`, `MIN`, `CAR`, `COL`, `DAL`, `LA`, `NY`, `WAS`), so an abbreviation on its
+  own is not an identity.
+- Routes, cache keys, view-model keys and persisted records carry the league. A screen opened for one league never
+  renders another league's data, and choosing a different league in the menu leaves a club or game page rather than
+  relabelling it.
+- A club's name, crest and colour come from its own league's payload. Never resolve a name through another league's
+  table — see `TeamNames`.
+
+## 2. Controls: one main choice, one second choice
+
+A page with two levels of choice draws them differently, and always in this order:
+
+| level | control | drawn as | sits |
+| --- | --- | --- | --- |
+| main choice | `TabChips` | filled chips, accent when chosen, 56 dp, 12 dp corner, `labelLarge` | at the bottom of the page, nearest the thumb |
+| second choice | `SubNavigationRow` | outlined pills, accent outline and text when chosen, 48 dp, `labelMedium` | above the main choice |
+
+Examples: standings — `Eastern / Western / League` as chips, the ranking choice as the sub-nav; football standings —
+`Division / Conference / League` as chips, `AFC / NFC` as the sub-nav. A page that draws its main choice as the sub-nav
+reads as though it has no main choice at all.
+
+A third level (a filter inside a page, such as a season) belongs in the page's content, not in a third row of controls.
+
+## 3. Gestures
+
+- A horizontal swipe stays inside the screen it started on: dates on Scores, groupings on Standings, tabs on a club
+  page. `NavSwipe.TURNS_PAGES` is the single switch; it is `false`.
+- A screen that offers pages gives the gesture to a pager, with the same settle animation everywhere
+  (`VIEW_SETTLE_MILLIS`).
+- Nothing else may claim a horizontal drag it does not need. A sideways-scrolling table takes the gesture only when it
+  genuinely overflows; otherwise it swallows the first part of the swipe and the page needs a longer drag than its
+  neighbour. This was a real defect on football's standings.
+- The visible highlight follows the page the gesture is *committing to*, not the one it has finished settling on;
+  waiting for the settle makes the control lag the content by a third of a second.
+
+## 4. Colour
+
+The accent means one of two things, in every sport:
+
+1. **what happens next** — the next game, the live game, the selected control;
+2. **a standing-relevant value** — hockey's points, a playoff cut line, the season label.
+
+It never means "you won". A completed game's result is ordinary text, and a win is not painted: hockey does not accent
+wins, so football no longer does either.
+
+Everything else is `onSurface`, `onSurfaceVariant` or an outline. A page that paints more than the rule above is
+pattern, not information.
+
+## 5. Type and density
+
+Both sports use the same scale for the same job:
+
+| job | style |
+| --- | --- |
+| club name on its card | `headlineSmall`, bold |
+| page title beside the back control | `titleSmall`, bold |
+| club record | `bodyMedium`, `Medium` |
+| schedule matchup ("vs Dolphins") | `bodyLarge`, `Medium` |
+| row label (date, week) | `labelMedium` / `labelSmall` |
+| control label | `labelLarge` (chips), `labelMedium` (sub-nav) |
+| failure sentence | `bodyMedium` |
+
+Densities that were measured and settled: a club card crest is 56 dp, a schedule-row crest 32 dp, a standings crest
+34 dp; a schedule row is 12/8 padding inside 16/8 list content, with a fixed label column for the date or week.
+Football's roster followed hockey's 40 dp photo for the same reason: the row leads with the person, not with a number.
+
+## 6. Rows
+
+A schedule row: label column, opponent crest, the club's own word for its opponent ("vs Dolphins" / "at Texans"),
+then the trailing content — a result on a finished game, a day and time on an upcoming one, with `Next` in the accent
+above the time for the next game. Hockey and football both use `ClubScheduleRow`; hockey's own list keeps its month
+headings and taps, which is the anatomy football now shares.
+
+A list is grouped by the sport's own unit — months for hockey, weeks for football — and each group opens with a heading
+in `titleSmall` bold.
+
+## 7. Content rules
+
+- **Names come from the feed.** If the payload states the club, use it; if it states nothing, print the abbreviation.
+  Never fill a gap from another league's table (the bug that printed "Red Wings" on a football page).
+- **Absence is stated, not invented.** A missing score, status, jersey number or venue prints nothing rather than a
+  zero or a dash. A stated `0` is real and is printed.
+- **Wording is one dialect:** American spellings ("color", "center", "favorites"); "vs" and "at" for home and away;
+  scores larger number first only when the winner's score is being read (`W 36–31`, never `31–36` for the winner).
+
+## 8. States
+
+Every data surface answers the same four questions with the same furniture:
+
+- **loading** — the page's own empty text, not a spinner over old content;
+- **empty** — a sentence saying so (`Couldn't load…` is *not* empty);
+- **failed** — `LoadFailure`: a `bodyMedium` sentence and the shared filled `RetryButton`, 16 dp outside, 8 dp between;
+- **stale** — `StaleBanner` above the content, keeping the content visible.
+
+A page never invents a third retry control. If a screen needs retry, it uses `RetryButton`.
+
+## 9. Proof
+
+A visual or behavioural rule is only kept if something fails when it is broken:
+
+- **Golden screenshots** for every changed surface, both themes, at the matrix's 320 dp width (and 360 dp for the
+  football table, the narrowest width the layout promises). Unrelated goldens must not move; if hockey's screenshots
+  move when football changed, the shared component is wrong.
+- **Semantic tags** on every control the suite queries, prefixed by surface (`nfl.standings.tab`, `team.schedule`).
+- **A mutation per rule** — revert the rule, watch the named test fail, restore. A rule without a mutation is a
+  preference, not a standard.
+- The full gate (`spotlessCheck lint testDebugUnitTest :app:assembleDebug`) runs on the exact tree that is pushed.
+
+## Where a sport may differ
+
+Only where the sport or its feed genuinely differs:
+
+- **grouping unit** — month (hockey) vs week (football); a bye is a row in football and does not exist in hockey;
+- **columns** — football has `W L T PCT PF PA DIFF STRK`; hockey has `GP W L OTL PTS`;
+- **season vocabulary** — preseason, regular season, playoffs, a past season;
+- **shapes of a game** — periods and a clock for hockey, quarters and a play clock for football;
+- **absence of a concept** — football has no standing places in its payload, so the club header shows none rather
+  than inventing them.
+
+Everything else — geometry, type, colour meaning, control hierarchy, gesture, wording, failure treatment — is shared,
+and hockey decides it.
+
+---
+
+_Adding a sport: build its screens from the shared components, run the screenshot matrix in both themes, and add a
+mutation for every rule the sport exercises. If a shared component cannot express the sport, change the component for
+both sports rather than forking it._
