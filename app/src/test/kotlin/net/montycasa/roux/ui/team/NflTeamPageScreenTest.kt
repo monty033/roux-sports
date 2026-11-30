@@ -225,7 +225,8 @@ class NflTeamPageScreenTest {
         rule.onNodeWithTag("nflTeam.tab.TeamStats").performClick()
         rule.waitForIdle()
 
-        rule.onNodeWithTag("nflTeam.statsCard").assertIsDisplayed()
+        rule.onNodeWithTag("nflTeam.stats").assertIsDisplayed()
+        rule.onNodeWithTag("nflTeam.statsCategory.passing").assertIsDisplayed()
         rule.onNodeWithText("Passing").assertIsDisplayed()
 
         // The third page does not take the schedule away: the reader can walk back to it.

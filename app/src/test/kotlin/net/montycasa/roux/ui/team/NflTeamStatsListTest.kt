@@ -3,8 +3,10 @@ package net.montycasa.roux.ui.team
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -62,12 +64,29 @@ class NflTeamStatsListTest {
     }
 
     @Test
-    fun aRowWithNoPerGameValueDrawsNoSecondLine() {
+    fun oneStatIsOneLineTallWhateverTheFeedStatesElsewhere() {
         show()
 
-        rule.onNodeWithTag("nflTeam.statsPerGame.passing.CMP%").assertTextEquals("per game 62.541")
-        // Comp-Att is the compound the feed gives no per-game value; it must not grow a "per game" line.
-        rule.onAllNodesWithTag("nflTeam.statsPerGame.passing.CMP-ATT").assertCountEquals(0)
+        // CMP% carries a per-game figure in the feed and CMP-ATT does not; both rows are one line, so the tab has no
+        // ragged mix of tall and short rows.
+        val percentage = rule.onNodeWithTag("nflTeam.statsRow.passing.CMP%").getUnclippedBoundsInRoot()
+        val compound = rule.onNodeWithTag("nflTeam.statsRow.passing.CMP-ATT").getUnclippedBoundsInRoot()
+
+        assertEquals(
+            "a stat's row height",
+            (percentage.bottom - percentage.top).value,
+            (compound.bottom - compound.top).value,
+            0.5f,
+        )
+    }
+
+    @Test
+    fun thePerGameFigureIsNotDrawnAtAll() {
+        show()
+
+        // The feed states per-game stats as their own rows ("Net Passing Yards Per Game"), so no row grows a second.
+        rule.onAllNodesWithText("per game 62.541").assertCountEquals(0)
+        rule.onAllNodesWithTag("nflTeam.statsPerGame.passing.CMP%").assertCountEquals(0)
     }
 
     @Test

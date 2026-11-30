@@ -89,6 +89,13 @@ then the trailing content — a result on a finished game, a day and time on an 
 above the time for the next game. Hockey and football both use `ClubScheduleRow`; hockey's own list keeps its month
 headings and taps, which is the anatomy football now shares.
 
+A stats row is one line: the label takes the row and the figure sits in a fixed value column. A feed's derived figure —
+"per game", a percentage of a percentage — does not earn a second line; where the feed states such a number it also
+states it as its own stat, and doubling the height of some rows and not others makes the table read as broken.
+
+A section is a card, not a gap: each group of rows sits in its own rounded surface with a bold heading and a divider, so
+a boundary is a shape the eye can find while scrolling.
+
 A list is grouped by the sport's own unit — months for hockey, weeks for football — and each group opens with a heading
 in `titleSmall` bold.
 

@@ -61,5 +61,4 @@
     <string name="nfl_team_roster_failed">The roster could not be loaded.</string>
     <string name="nfl_team_stats_loading">Loading team stats…</string>
     <string name="nfl_team_stats_failed">Team stats could not be loaded.</string>
-    <string name="nfl_team_stats_per_game">per game %1$s</string>
 </resources>
