@@ -3,6 +3,7 @@ package net.montycasa.roux.domain.repo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import net.montycasa.roux.domain.model.AccentColor
+import net.montycasa.roux.domain.model.AppLocation
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.ThemeMode
 import kotlin.time.Instant
@@ -141,6 +142,19 @@ interface PreferencesRepository {
 
     /** The league order as it changes. See [observeFavourites] for the default body. */
     fun observeLeagueOrder(): Flow<List<String>> = flow { emit(getLeagueOrder()) }
+
+    /**
+     * Where the reader last was, as it changes, or null when nothing usable is stored.
+     *
+     * A record missing its league or tab, or naming a tab this build does not offer, is null: a location the app
+     * cannot open is not a location, and guessing one would move a reader somewhere they never were.
+     */
+    fun observeAppLocation(): Flow<AppLocation?> = flow { emit(null) }
+
+    /** Save where the reader is now, so the next launch can reopen it. */
+    suspend fun saveAppLocation(location: AppLocation) {
+        // Nothing to do for a store that cannot persist: the session still works, it just forgets on restart.
+    }
 
     /** Read a game's deduplication entry, or null if no notification state was saved. */
     suspend fun getNotificationLedgerEntry(gameId: String): NotificationLedgerEntry?

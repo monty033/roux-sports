@@ -1,5 +1,6 @@
 package net.montycasa.roux.ui.detail
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -9,12 +10,15 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.NflGameStatus
 import net.montycasa.roux.ui.theme.RouxTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -76,12 +80,55 @@ class NflGameScreenTest {
     fun theHeroShowsBothClubsTheirScoresAndTheFeedsRecords() {
         show()
 
-        rule.onNodeWithTag("nflGame.hero.away.abbrev").assertTextEquals("NO")
-        rule.onNodeWithTag("nflGame.hero.home.abbrev").assertTextEquals("DET")
+        rule.onNodeWithTag("nflGame.hero.away.city").assertTextEquals("NEW ORLEANS")
+        rule.onNodeWithTag("nflGame.hero.away.name").assertTextEquals("Saints")
+        rule.onNodeWithTag("nflGame.hero.home.city").assertTextEquals("DETROIT")
+        rule.onNodeWithTag("nflGame.hero.home.name").assertTextEquals("Lions")
         rule.onNodeWithTag("nflGame.hero.away.score").assertTextEquals("30")
         rule.onNodeWithTag("nflGame.hero.home.score").assertTextEquals("31")
         rule.onNodeWithTag("nflGame.hero.away.record").assertTextEquals("0-1")
         rule.onNodeWithTag("nflGame.hero.home.record").assertTextEquals("1-0")
+    }
+
+    /**
+     * The longest full name in the captured football corpus, at the 360 dp reference width, with a record and a
+     * two-digit score beside it. Hockey's anatomy gives the place its own line, so the nickname is the only text on
+     * the club row and must fit there without wrapping or being cut.
+     */
+    @Test
+    @Config(qualifiers = "en-rUS-w360dp-h640dp-mdpi")
+    fun theLongestCapturedClubNameFitsOnOneLineAtTheReferenceWidth() {
+        val longest = "Washington Commanders"
+        val detail =
+            NflGameFixtures.finalDetail().let { detail ->
+                detail.copy(
+                    away =
+                        detail.away.copy(
+                            team = detail.away.team.copy(name = longest, shortName = "Commanders"),
+                            record = "17-2",
+                            score = 42,
+                        ),
+                )
+            }
+        show(detail = detail)
+
+        rule.onNodeWithTag("nflGame.hero.away.city").assertTextEquals("WASHINGTON")
+        rule.onNodeWithTag("nflGame.hero.away.name").assertTextEquals("Commanders")
+        val layout = textLayout("nflGame.hero.away.name")
+        assertEquals("'$longest' wrapped onto ${layout.lineCount} lines", 1, layout.lineCount)
+        assertFalse(
+            "'${layout.layoutInput.text}' is clipped: line=${layout.getLineRight(0)} " +
+                "max=${layout.layoutInput.constraints.maxWidth} size=${layout.size} lines=${layout.lineCount}",
+            layout.didOverflowWidth,
+        )
+        rule.onNodeWithTag("nflGame.hero.away.record").assertIsDisplayed()
+        rule.onNodeWithTag("nflGame.hero.away.score").assertIsDisplayed()
+    }
+
+    private fun textLayout(tag: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single()
     }
 
     @Test

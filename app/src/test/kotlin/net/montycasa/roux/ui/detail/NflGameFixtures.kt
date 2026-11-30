@@ -33,8 +33,8 @@ internal object NflGameFixtures {
             id = GameId(League.NFL, "401872923"),
             date = "2026-09-13",
             state = GameState.Final,
-            away = TeamRef(awayKey, name = "New Orleans Saints"),
-            home = TeamRef(homeKey, name = "Detroit Lions"),
+            away = TeamRef(awayKey, name = "New Orleans Saints", shortName = "Saints"),
+            home = TeamRef(homeKey, name = "Detroit Lions", shortName = "Lions"),
             awayScore = 30,
             homeScore = 31,
             startTimeUtc = Instant.parse("2026-09-13T17:00:00Z"),
@@ -44,8 +44,8 @@ internal object NflGameFixtures {
         finalGame().copy(
             id = GameId(League.NFL, "crafted-live"),
             state = GameState.Live(),
-            away = TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers"),
-            home = TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams"),
+            away = TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers", shortName = "Packers"),
+            home = TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams", shortName = "Rams"),
             awayScore = 10,
             homeScore = 17,
             startTimeUtc = Instant.parse("2026-11-20T01:15:00Z"),
@@ -55,8 +55,8 @@ internal object NflGameFixtures {
         finalGame().copy(
             id = GameId(League.NFL, "crafted-scheduled"),
             state = GameState.Scheduled,
-            away = TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers"),
-            home = TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams"),
+            away = TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers", shortName = "Packers"),
+            home = TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams", shortName = "Rams"),
             awayScore = null,
             homeScore = null,
             startTimeUtc = Instant.parse("2026-11-20T01:15:00Z"),
@@ -65,8 +65,8 @@ internal object NflGameFixtures {
     fun finalDetail(): NflGameDetail =
         NflGameDetail(
             status = NflGameStatus.Final("Final/OT"),
-            away = NflGameClub(TeamRef(awayKey, name = "New Orleans Saints"), score = 30, record = "0-1"),
-            home = NflGameClub(TeamRef(homeKey, name = "Detroit Lions"), score = 31, record = "1-0"),
+            away = NflGameClub(TeamRef(awayKey, name = "New Orleans Saints", shortName = "Saints"), score = 30, record = "0-1"),
+            home = NflGameClub(TeamRef(homeKey, name = "Detroit Lions", shortName = "Lions"), score = 31, record = "1-0"),
             scoring = scoring(),
             teamStats = teamStats(),
             leaders = leaders(),
@@ -76,8 +76,8 @@ internal object NflGameFixtures {
     fun craftedLiveDetail(): NflGameDetail =
         NflGameDetail(
             status = NflGameStatus.Live("14:12 - 3rd Quarter", period = 3, clock = "14:12"),
-            away = NflGameClub(TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers"), score = 10),
-            home = NflGameClub(TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams"), score = 17),
+            away = NflGameClub(TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers", shortName = "Packers"), score = 10),
+            home = NflGameClub(TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams", shortName = "Rams"), score = 17),
             scoring =
                 listOf(
                     NflScoringQuarter(
@@ -101,8 +101,8 @@ internal object NflGameFixtures {
     fun craftedScheduledDetail(): NflGameDetail =
         NflGameDetail(
             status = NflGameStatus.Scheduled("Thu, November 19th at 8:15 PM EST", startTimeUtc = Instant.parse("2026-11-20T01:15:00Z")),
-            away = NflGameClub(TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers")),
-            home = NflGameClub(TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams")),
+            away = NflGameClub(TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers", shortName = "Packers")),
+            home = NflGameClub(TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams", shortName = "Rams")),
         )
 
     private fun scoring(): List<NflScoringQuarter> =

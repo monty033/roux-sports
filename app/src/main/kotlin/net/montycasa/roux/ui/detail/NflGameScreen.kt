@@ -42,6 +42,7 @@ import net.montycasa.roux.domain.model.NflScoringPlay
 import net.montycasa.roux.domain.model.NflScoringQuarter
 import net.montycasa.roux.domain.model.NflTeamStatComparison
 import net.montycasa.roux.ui.common.LoadFailure
+import net.montycasa.roux.ui.common.TeamNames
 import net.montycasa.roux.ui.team.kickoffLabel
 import net.montycasa.roux.ui.theme.LocalRouxAccents
 import java.time.ZoneId
@@ -172,41 +173,62 @@ private fun ClubScoreLine(
 ) {
     val score = club.score ?: fallback
     val record = club.record
-    Row(
+    // Hockey's hero splits the place from the club's own name: the place is a small label above the row, so the
+    // nickname has the line to itself. Football's feed states both, and the naming helper takes the place off the
+    // feed's full name rather than letting a hockey table answer for a football club.
+    val (city, name) = TeamNames.cityAndName(club.team)
+    Column(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .testTag("nflGame.hero.$side.club"),
-        verticalAlignment = Alignment.CenterVertically,
+            .testTag("nflGame.hero.$side.club")
+            .padding(vertical = 4.dp),
     ) {
-        Box(Modifier.testTag("nflGame.hero.$side.crest")) {
-            TeamLogo(team = club.team, crestSize = HERO_CREST, imageTag = "nflGame.logo.$side")
-        }
-        Spacer(Modifier.width(12.dp))
-        Text(
-            club.team.abbrev,
-            modifier = Modifier.weight(1f).testTag("nflGame.hero.$side.abbrev"),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        if (record != null) {
+        if (city != null) {
+            // Indented past the crest so the place sits over the club name rather than at the card's edge, exactly
+            // as hockey's hero does.
             Text(
-                record,
-                modifier = Modifier.padding(start = 8.dp).testTag("nflGame.hero.$side.record"),
-                style = MaterialTheme.typography.labelMedium,
+                city.uppercase(),
+                modifier = Modifier.padding(start = HERO_CREST + 12.dp).testTag("nflGame.hero.$side.city"),
+                style = MaterialTheme.typography.labelSmall,
+                letterSpacing = 0.6.sp,
                 color = LocalRouxAccents.current.muted,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.testTag("nflGame.hero.$side.crest")) {
+                TeamLogo(team = club.team, crestSize = HERO_CREST, imageTag = "nflGame.logo.$side")
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                name,
+                modifier = Modifier.weight(1f).testTag("nflGame.hero.$side.name"),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
             )
-        }
-        if (score != null) {
-            Text(
-                score.toString(),
-                modifier = Modifier.testTag("nflGame.hero.$side.score"),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            if (record != null) {
+                Text(
+                    record,
+                    modifier = Modifier.padding(start = 8.dp).testTag("nflGame.hero.$side.record"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = LocalRouxAccents.current.muted,
+                    maxLines = 1,
+                )
+            }
+            if (score != null) {
+                Text(
+                    score.toString(),
+                    modifier = Modifier.testTag("nflGame.hero.$side.score"),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
         }
     }
 }
