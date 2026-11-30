@@ -1,5 +1,7 @@
 package net.montycasa.roux.ui.team
 
+import net.montycasa.roux.domain.Freshness
+import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.ClubGame
 import net.montycasa.roux.domain.model.GameId
 import net.montycasa.roux.domain.model.GameState
@@ -9,11 +11,14 @@ import net.montycasa.roux.domain.model.NflClubSchedule
 import net.montycasa.roux.domain.model.NflPlayerStatus
 import net.montycasa.roux.domain.model.NflRosterPlayer
 import net.montycasa.roux.domain.model.NflSeasonEntry
+import net.montycasa.roux.domain.model.NflStandingTable
 import net.montycasa.roux.domain.model.NflStatCategory
 import net.montycasa.roux.domain.model.NflStatLine
 import net.montycasa.roux.domain.model.NflTeamStatistics
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
+import net.montycasa.roux.domain.policy.NflLeagueRanking
+import net.montycasa.roux.ui.standings.NflStandingsFixtures
 import kotlin.time.Instant
 
 /**
@@ -45,7 +50,17 @@ internal object NflTeamPageFixtures {
             rosterLoading = false,
             statistics = statistics(),
             statisticsLoading = false,
+            standings = Loadable(standings(), Freshness.Fresh, null),
         )
+
+    /**
+     * The captured conference tables the Team Stats tab projects its ranks from. The 18 November conference capture
+     * is used rather than the division level because the tab asks the repository for exactly that level.
+     */
+    fun standings(): List<NflStandingTable> = NflStandingsFixtures.conferences
+
+    /** Buffalo's ranks out of the 32-club capture: points for first, points against thirteenth, differential second. */
+    fun ranking(): NflLeagueRanking = checkNotNull(NflLeagueRanking.of(standings(), BILLS))
 
     /**
      * Two of the feed's eleven categories, built from its shape: a percentage with a per-game value, a compound with

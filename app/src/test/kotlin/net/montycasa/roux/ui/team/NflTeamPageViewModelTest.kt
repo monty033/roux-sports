@@ -15,7 +15,10 @@ import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.model.NflClubRoster
 import net.montycasa.roux.domain.model.NflClubSchedule
+import net.montycasa.roux.domain.model.NflConference
 import net.montycasa.roux.domain.model.NflRosterPlayer
+import net.montycasa.roux.domain.model.NflStandingRow
+import net.montycasa.roux.domain.model.NflStandingTable
 import net.montycasa.roux.domain.model.NflStatCategory
 import net.montycasa.roux.domain.model.NflStatLine
 import net.montycasa.roux.domain.model.NflTeamStatistics
@@ -24,6 +27,7 @@ import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.repo.NflClubRosterRepository
 import net.montycasa.roux.domain.repo.NflClubScheduleRepository
 import net.montycasa.roux.domain.repo.NflClubStatisticsRepository
+import net.montycasa.roux.domain.repo.NflStandingsRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -31,7 +35,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
-/** The three football tabs load independently: one failing must not take another's content away. */
+/** The page's four sources load independently: one failing must not take another's content away. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class NflTeamPageViewModelTest {
     private val scheduler = TestCoroutineScheduler()
@@ -50,21 +54,24 @@ class NflTeamPageViewModelTest {
     }
 
     @Test
-    fun allThreeTabsLoadOnOpen() =
+    fun allFourSourcesLoadOnOpen() =
         runTest {
             val schedule = FakeSchedule()
             val roster = FakeRoster()
             val statistics = FakeStatistics()
+            val standings = FakeStandings()
 
-            val vm = model(schedule, roster, statistics)
+            val vm = model(schedule, roster, statistics, standings)
             runCurrent()
 
             assertEquals(1, schedule.calls)
             assertEquals(1, roster.calls)
             assertEquals(1, statistics.calls)
+            assertEquals(1, standings.calls)
             assertTrue("the schedule is on screen", vm.uiState.value.season != null)
             assertTrue("the roster is ready for its tab", vm.uiState.value.roster != null)
             assertTrue("the statistics are ready for their tab", vm.uiState.value.statistics != null)
+            assertTrue("the ranks are ready for their tab", vm.uiState.value.ranking != null)
             assertEquals(false, vm.uiState.value.loading)
             assertEquals(false, vm.uiState.value.rosterLoading)
             assertEquals(false, vm.uiState.value.statisticsLoading)
@@ -109,6 +116,24 @@ class NflTeamPageViewModelTest {
         }
 
     @Test
+    fun aFailedStandingsLoadLeavesTheStatisticsAndTheOtherTabsOnScreen() =
+        runTest {
+            val vm = model(FakeSchedule(), FakeRoster(), FakeStatistics(), FakeStandings(failure = LoadError.Network))
+            runCurrent()
+
+            assertTrue("the category cards are independent of the ranks", vm.uiState.value.statistics != null)
+            assertTrue(vm.uiState.value.season != null)
+            assertTrue(vm.uiState.value.roster != null)
+            assertNull("no ranking can be drawn from a failed table", vm.uiState.value.ranking)
+            assertEquals(
+                LoadError.Network,
+                vm.uiState.value.standings
+                    ?.error,
+            )
+            assertNull(vm.uiState.value.statisticsError)
+        }
+
+    @Test
     fun refreshingTheRosterDoesNotAskForTheOtherTabsAgain() =
         runTest {
             val schedule = FakeSchedule()
@@ -146,9 +171,10 @@ class NflTeamPageViewModelTest {
         schedule: NflClubScheduleRepository,
         roster: NflClubRosterRepository,
         statistics: NflClubStatisticsRepository = FakeStatistics(),
+        standings: NflStandingsRepository = FakeStandings(),
     ): NflTeamPageViewModel {
         val store = ViewModelStore().also { stores += it }
-        return NflTeamPageViewModel(schedule, roster, statistics, bills).also { store.put("vm", it) }
+        return NflTeamPageViewModel(schedule, roster, statistics, standings, bills).also { store.put("vm", it) }
     }
 
     private class FakeSchedule(
@@ -198,6 +224,49 @@ class NflTeamPageViewModelTest {
                 }
             return Loadable(data, if (failure == null) Freshness.Fresh else Freshness.Missing, failure)
         }
+    }
+
+    private class FakeStandings(
+        private val failure: LoadError? = null,
+    ) : NflStandingsRepository {
+        var calls = 0
+
+        override suspend fun conferences(anyGameLive: Boolean): Loadable<List<NflStandingTable>> {
+            calls++
+            val data =
+                if (failure == null) {
+                    listOf(
+                        NflStandingTable(
+                            name = "AFC",
+                            rows =
+                                listOf(
+                                    NflStandingRow(
+                                        team = TeamRef(TeamKey(League.NFL, "BUF"), name = "Buffalo Bills"),
+                                        pointsFor = 313,
+                                        pointsAgainst = 208,
+                                        differential = 105,
+                                        winPercent = ".900",
+                                    ),
+                                    NflStandingRow(
+                                        team = TeamRef(TeamKey(League.NFL, "NYJ"), name = "New York Jets"),
+                                        pointsFor = 221,
+                                        pointsAgainst = 278,
+                                        differential = -57,
+                                        winPercent = ".273",
+                                    ),
+                                ),
+                        ),
+                    )
+                } else {
+                    null
+                }
+            return Loadable(data, if (failure == null) Freshness.Fresh else Freshness.Missing, failure)
+        }
+
+        override suspend fun divisions(
+            conference: NflConference,
+            anyGameLive: Boolean,
+        ): Loadable<List<NflStandingTable>> = error("the team page never asks for divisions")
     }
 
     private class FakeStatistics(

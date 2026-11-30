@@ -742,7 +742,13 @@ private fun NflTeamPageDestination(
             factory =
                 viewModelFactory {
                     initializer {
-                        NflTeamPageViewModel(container.nflSchedule, container.nflRoster, container.nflTeamStatistics, teamKey)
+                        NflTeamPageViewModel(
+                            container.nflSchedule,
+                            container.nflRoster,
+                            container.nflTeamStatistics,
+                            container.nflStandings,
+                            teamKey,
+                        )
                     }
                 },
         )

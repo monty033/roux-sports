@@ -10,23 +10,27 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
+import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.FootballResult
 import net.montycasa.roux.domain.model.NflClubRoster
 import net.montycasa.roux.domain.model.NflClubSchedule
+import net.montycasa.roux.domain.model.NflStandingTable
 import net.montycasa.roux.domain.model.NflTeamStatistics
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.model.resultFor
+import net.montycasa.roux.domain.policy.NflLeagueRanking
 import net.montycasa.roux.domain.repo.NflClubRosterRepository
 import net.montycasa.roux.domain.repo.NflClubScheduleRepository
 import net.montycasa.roux.domain.repo.NflClubStatisticsRepository
+import net.montycasa.roux.domain.repo.NflStandingsRepository
 
 /**
  * A football club's page.
  *
- * The page has three independent requests: the season carries the record, the schedule and the bye, the roster carries
- * the Roster tab, and the statistics carry the Team Stats tab. They are loaded together but kept apart here, so one
- * failure cannot take the other tabs' content away.
+ * The page has four independent requests: the season carries the record, the schedule and the bye, the roster carries
+ * the Roster tab, the statistics carry the Team Stats tab's category cards, and the standings carry the ranks drawn
+ * above them. They are loaded together but kept apart here, so one failure cannot take another tab's content away.
  */
 data class NflTeamPageUiState(
     val teamKey: TeamKey,
@@ -43,7 +47,17 @@ data class NflTeamPageUiState(
     val statisticsLoading: Boolean = true,
     val statisticsError: LoadError? = null,
     val statisticsStale: Freshness.Stale? = null,
+    /**
+     * The two conference tables the ranks are projected from. Null until the read has arrived, so a standings
+     * failure has nothing to draw rather than an empty card, and it lives apart from the statistics so either
+     * failure leaves the other half of the tab alone.
+     */
+    val standings: Loadable<List<NflStandingTable>>? = null,
 ) {
+    /** The club's ranks, or null when the club is not in the tables (or they have not arrived). */
+    val ranking: NflLeagueRanking?
+        get() = standings?.data?.let { NflLeagueRanking.of(it, teamKey) }
+
     /** `8-1-0`, the way football writes it: the tie is printed even when it is zero. Null until a game is final. */
     val record: String? by lazy {
         val games = season?.entries.orEmpty().filterIsInstance<net.montycasa.roux.domain.model.NflSeasonEntry.Game>()
@@ -61,6 +75,7 @@ class NflTeamPageViewModel(
     private val schedule: NflClubScheduleRepository,
     private val roster: NflClubRosterRepository,
     private val statistics: NflClubStatisticsRepository,
+    private val standings: NflStandingsRepository,
     private val teamKey: TeamKey,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(NflTeamPageUiState(teamKey = teamKey))
@@ -75,6 +90,7 @@ class NflTeamPageViewModel(
         loadSchedule()
         loadRoster()
         loadStatistics()
+        loadStandings()
     }
 
     /** Reloads the roster alone, so a failed roster does not also ask the feed for the season again. */
@@ -146,6 +162,23 @@ class NflTeamPageViewModel(
                         statisticsStale = loadable.freshness as? Freshness.Stale,
                     )
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            }
+        }
+    }
+
+    /**
+     * The ranks' input only. The same call and the same flag the football standings page uses, so the tab adds no
+     * request of its own and reads the table the app already caches.
+     */
+    private fun loadStandings() {
+        viewModelScope.launch {
+            try {
+                val loadable = standings.conferences(anyGameLive = false)
+                // The loadable is kept whole: its data, when the repository had a cached table, still draws the
+                // ranks, and its failure stays distinguishable from a table that has not arrived yet.
+                mutableState.update { state -> state.copy(standings = loadable) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             }

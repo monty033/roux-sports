@@ -38,6 +38,7 @@ import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.policy.LeagueCalendar
 import net.montycasa.roux.ui.common.SubNavigationRow
 import net.montycasa.roux.ui.common.TeamNames
+import net.montycasa.roux.ui.common.ordinal
 import net.montycasa.roux.ui.detail.TeamLogo
 import net.montycasa.roux.ui.nav.NavSwipe
 import net.montycasa.roux.ui.reach.reachTarget
@@ -384,20 +385,6 @@ private fun LoadingRecord() {
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-}
-
-/** A rank of zero means the feed did not place the club, so the page says nothing rather than "0th". */
-internal fun ordinal(rank: Int): String {
-    if (rank <= 0) return "–"
-    val suffix =
-        when {
-            rank % 100 in 11..13 -> "th"
-            rank % 10 == 1 -> "st"
-            rank % 10 == 2 -> "nd"
-            rank % 10 == 3 -> "rd"
-            else -> "th"
-        }
-    return "$rank$suffix"
 }
 
 /** The full club name, place first, using the same table the Teams row and the game page already use. */
