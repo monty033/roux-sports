@@ -72,6 +72,19 @@ class EspnApi(
         get("/apis/site/v2/sports/football/nfl/teams/${abbreviation.lowercase()}?enable=roster")
 
     /**
+     * One club's season statistics.
+     *
+     * The captured payload is about 88 KB and carries eleven categories with 167 stat entries in total, in the same
+     * shape for every club. Each entry's `displayValue` is a non-blank string; its numeric `value` is absent on eleven
+     * compound entries (`CMP-ATT`, `SYL`, `F-L`, `G-ATT`, …), and `perGameDisplayValue` is present on 97 of the 167.
+     * The adapter renders `displayValue` and keeps the other two optional.
+     *
+     * `results.opponent` repeats the categories as opponent-allowed values and is not part of this call's reading.
+     */
+    suspend fun teamStatistics(abbreviation: String): ApiResult =
+        get("/apis/site/v2/sports/football/nfl/teams/${abbreviation.lowercase()}/statistics")
+
+    /**
      * One football game's summary.
      *
      * The event id is the only identity the detail route carries, and it is validated rather than interpolated blindly

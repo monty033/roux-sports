@@ -236,6 +236,28 @@ class ScoresIntegrationApp : RouxApp() {
                                         )
                                     }
 
+                                    // One club's statistics, the third tab on that page. The capture is the 29 November
+                                    // corpus the Team Stats stage was measured against.
+                                    request.url.encodedPath.startsWith("/apis/site/v2/sports/football/nfl/teams/") &&
+                                        request.url.encodedPath.endsWith("/statistics") -> {
+                                        val club =
+                                            request.url.encodedPath
+                                                .substringAfter("/teams/")
+                                                .substringBefore("/statistics")
+                                        val name = "nfl-team-stats-$club.json"
+                                        if (ScoreFixture.hasNfl("2026-11-29", name)) {
+                                            ScoreFixture.nfl("2026-11-29", name)
+                                        } else {
+                                            // Only Buffalo, San Francisco and Kansas City were captured. A club without
+                                            // a capture answers with no categories, which the loader reports as a parse
+                                            // failure without disturbing the page's header or schedule.
+                                            """
+                                            {"team":{"abbreviation":"${club.uppercase()}"},
+                                            "results":{"stats":{"categories":[]}}}
+                                            """.trimIndent().toByteArray()
+                                        }
+                                    }
+
                                     // One club's roster, the second tab on that page. It is the club's own path with
                                     // `enable=roster`, not `/roster` — the endpoint that answers 200 with six players.
                                     request.url.encodedPath.startsWith("/apis/site/v2/sports/football/nfl/teams/") &&

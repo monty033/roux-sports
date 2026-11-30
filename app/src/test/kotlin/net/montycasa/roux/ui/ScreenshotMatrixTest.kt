@@ -502,6 +502,31 @@ class ScreenshotMatrixTest {
         }
     }
 
+    /** The same page on its Team Stats tab, at the phone width the matrix uses for football's club pages. */
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h780dp-mdpi")
+    fun theFootballClubTeamStatsInBothThemes() {
+        val state = NflTeamPageFixtures.buffalo()
+        val dark = mutableStateOf(false)
+        rule.setContent {
+            RouxTheme(dark = dark.value) {
+                CompositionLocalProvider(LocalLeagueCrestArtwork provides false, LocalTeamLogoArtwork provides false) {
+                    NflTeamPageScreen(state = state, onBack = {}, zone = java.time.ZoneId.of("America/New_York"))
+                }
+            }
+        }
+        // The click action, not a touch: a ripple's frames run on the wall clock and would differ between runs.
+        rule.onNodeWithTag("nflTeam.tab.TeamStats").performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.advanceTimeBy(animationSettleMillis)
+        rule.waitForIdle()
+        listOf(false, true).forEach { isDark ->
+            val theme = if (isDark) "dark" else "light"
+            rule.runOnIdle { dark.value = isDark }
+            rule.waitForIdle()
+            rule.onRoot().captureRoboImage("src/test/screenshots/matrix/nfl-team-stats-$theme.png")
+        }
+    }
+
     /**
      * Loads each football day through the public NFL repository, served from the captured scoreboards by a mock engine. The
      * cache is a fresh directory, so every day is a network answer rather than a file left by another run.

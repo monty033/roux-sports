@@ -53,12 +53,13 @@ import java.util.Locale
 /**
  * A football club's page.
  *
- * Football's page is its own rather than a generalisation of hockey's: hockey's roster, stats and league-table loads
- * have no football equivalent yet. It opens on the schedule, which is what a reader arriving from the teams list saw
- * before the roster tab existed, and the roster is the second page behind the same bottom strip.
+ * Football's page is its own rather than a generalisation of hockey's: hockey's ranked league table has no football
+ * equivalent, so football's Team Stats tab states the club's own season values instead. It opens on the schedule, which
+ * is what a reader arriving from the teams list saw before the other tabs existed; the roster and Team Stats follow
+ * behind the same bottom strip.
  *
- * The two destinations are a pager, exactly like the club page's tabs, so a swipe moves one destination at a time and
- * the strip follows the drag. Each page loads its own request, so one failing does not take the other away.
+ * The three destinations are a pager, exactly like the club page's tabs, so a swipe moves one destination at a time and
+ * the strip follows the drag. Each page loads its own request, so one failing does not take the others away.
  */
 @Composable
 fun NflTeamPageScreen(
@@ -67,6 +68,7 @@ fun NflTeamPageScreen(
     modifier: Modifier = Modifier,
     onRetry: () -> Unit = {},
     onRosterRetry: () -> Unit = {},
+    onStatsRetry: () -> Unit = {},
     onPlayerClick: (NflPlayerId) -> Unit = {},
     zone: ZoneId = ZoneId.systemDefault(),
     locale: Locale = Locale.getDefault(),
@@ -127,6 +129,16 @@ fun NflTeamPageScreen(
                             onPlayerClick = onPlayerClick,
                         )
                     }
+
+                    NflTeamTab.TeamStats -> {
+                        NflTeamStatsList(
+                            statistics = state.statistics,
+                            isLoading = state.statisticsLoading,
+                            error = state.statisticsError,
+                            onRetry = onStatsRetry,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }
@@ -148,6 +160,7 @@ fun NflTeamPageScreen(
 internal enum class NflTeamTab {
     Schedule,
     Roster,
+    TeamStats,
 }
 
 @Composable
@@ -167,6 +180,7 @@ private fun NflTeamTabRow(
                 when (tab) {
                     NflTeamTab.Schedule -> R.string.nfl_team_tab_schedule
                     NflTeamTab.Roster -> R.string.nfl_team_tab_roster
+                    NflTeamTab.TeamStats -> R.string.team_tab_team_stats
                 },
             )
         },

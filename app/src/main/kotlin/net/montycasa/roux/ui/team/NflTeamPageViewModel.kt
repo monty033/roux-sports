@@ -13,18 +13,20 @@ import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.model.FootballResult
 import net.montycasa.roux.domain.model.NflClubRoster
 import net.montycasa.roux.domain.model.NflClubSchedule
+import net.montycasa.roux.domain.model.NflTeamStatistics
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.model.resultFor
 import net.montycasa.roux.domain.repo.NflClubRosterRepository
 import net.montycasa.roux.domain.repo.NflClubScheduleRepository
+import net.montycasa.roux.domain.repo.NflClubStatisticsRepository
 
 /**
  * A football club's page.
  *
- * The page has two independent requests: the season carries the record, the schedule and the bye, and the roster
- * carries the other tab. They are loaded together but kept apart here, so a roster failure cannot take the schedule
- * away and a schedule failure cannot take the roster away.
+ * The page has three independent requests: the season carries the record, the schedule and the bye, the roster carries
+ * the Roster tab, and the statistics carry the Team Stats tab. They are loaded together but kept apart here, so one
+ * failure cannot take the other tabs' content away.
  */
 data class NflTeamPageUiState(
     val teamKey: TeamKey,
@@ -37,6 +39,10 @@ data class NflTeamPageUiState(
     val rosterLoading: Boolean = true,
     val rosterError: LoadError? = null,
     val rosterStale: Freshness.Stale? = null,
+    val statistics: NflTeamStatistics? = null,
+    val statisticsLoading: Boolean = true,
+    val statisticsError: LoadError? = null,
+    val statisticsStale: Freshness.Stale? = null,
 ) {
     /** `8-1-0`, the way football writes it: the tie is printed even when it is zero. Null until a game is final. */
     val record: String? by lazy {
@@ -54,6 +60,7 @@ data class NflTeamPageUiState(
 class NflTeamPageViewModel(
     private val schedule: NflClubScheduleRepository,
     private val roster: NflClubRosterRepository,
+    private val statistics: NflClubStatisticsRepository,
     private val teamKey: TeamKey,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(NflTeamPageUiState(teamKey = teamKey))
@@ -63,15 +70,21 @@ class NflTeamPageViewModel(
         refresh()
     }
 
-    /** Reloads both tabs. The schedule tab's retry uses this; the roster tab has its own. */
+    /** Reloads every tab. The schedule tab's retry uses this; the other tabs have their own. */
     fun refresh() {
         loadSchedule()
         loadRoster()
+        loadStatistics()
     }
 
     /** Reloads the roster alone, so a failed roster does not also ask the feed for the season again. */
     fun refreshRoster() {
         loadRoster()
+    }
+
+    /** Reloads the statistics alone, so a failed Team Stats tab does not ask the feed for anything else. */
+    fun refreshStatistics() {
+        loadStatistics()
     }
 
     private fun loadSchedule() {
@@ -110,6 +123,27 @@ class NflTeamPageViewModel(
                         rosterLoading = false,
                         rosterError = loadable.error,
                         rosterStale = loadable.freshness as? Freshness.Stale,
+                    )
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            }
+        }
+    }
+
+    private fun loadStatistics() {
+        mutableState.update { it.copy(statisticsLoading = true, statisticsError = null) }
+        viewModelScope.launch {
+            try {
+                val loadable = statistics.statistics(teamKey)
+                mutableState.update { state ->
+                    state.copy(
+                        // A statistics answer also names the club, so a failed season still gets a header.
+                        team = loadable.data?.team ?: state.team,
+                        statistics = loadable.data ?: state.statistics,
+                        statisticsLoading = false,
+                        statisticsError = loadable.error,
+                        statisticsStale = loadable.freshness as? Freshness.Stale,
                     )
                 }
             } catch (cancelled: CancellationException) {

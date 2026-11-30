@@ -57,6 +57,7 @@ class NflTeamPageScreenTest {
         state: NflTeamPageUiState,
         onRetry: () -> Unit = {},
         onRosterRetry: () -> Unit = {},
+        onStatsRetry: () -> Unit = {},
     ) {
         rule.setContent {
             RouxTheme {
@@ -65,6 +66,7 @@ class NflTeamPageScreenTest {
                     onBack = {},
                     onRetry = onRetry,
                     onRosterRetry = onRosterRetry,
+                    onStatsRetry = onStatsRetry,
                     zone = ZoneId.of("America/New_York"),
                     locale = Locale.US,
                 )
@@ -210,6 +212,27 @@ class NflTeamPageScreenTest {
         rule.onNodeWithTag("nflTeam.schedule").assertIsDisplayed()
         // The neighbouring page is composed ahead of a swipe, but it is not the page on screen.
         rule.onNodeWithTag("nflTeam.roster").assertIsNotDisplayed()
+    }
+
+    @Test
+    fun theTabRowExposesThreeTabsAndTeamStatsShowsTheStatisticsCard() {
+        show(NflTeamPageFixtures.buffalo())
+
+        rule.onNodeWithTag("nflTeam.tab.Schedule").assertExists()
+        rule.onNodeWithTag("nflTeam.tab.Roster").assertExists()
+        rule.onNodeWithTag("nflTeam.tab.TeamStats").assertExists()
+
+        rule.onNodeWithTag("nflTeam.tab.TeamStats").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("nflTeam.stats").assertIsDisplayed()
+        rule.onNodeWithTag("nflTeam.statsCategory.passing").assertIsDisplayed()
+        rule.onNodeWithText("Passing").assertIsDisplayed()
+
+        // The third page does not take the schedule away: the reader can walk back to it.
+        rule.onNodeWithTag("nflTeam.tab.Schedule").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("nflTeam.schedule").assertIsDisplayed()
     }
 
     @Test
