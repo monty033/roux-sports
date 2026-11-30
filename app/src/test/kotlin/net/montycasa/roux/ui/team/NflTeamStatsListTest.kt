@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.model.NflTeamStatistics
+import net.montycasa.roux.domain.policy.NflLeagueRanking
 import net.montycasa.roux.ui.theme.RouxTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -31,6 +32,7 @@ class NflTeamStatsListTest {
         statistics: NflTeamStatistics? = NflTeamPageFixtures.statistics(),
         isLoading: Boolean = false,
         error: LoadError? = null,
+        ranking: NflLeagueRanking? = null,
         onRetry: () -> Unit = {},
     ) {
         rule.setContent {
@@ -39,6 +41,7 @@ class NflTeamStatsListTest {
                     statistics = statistics,
                     isLoading = isLoading,
                     error = error,
+                    ranking = ranking,
                     onRetry = onRetry,
                 )
             }

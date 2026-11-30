@@ -61,4 +61,9 @@
     <string name="nfl_team_roster_failed">The roster could not be loaded.</string>
     <string name="nfl_team_stats_loading">Loading team stats…</string>
     <string name="nfl_team_stats_failed">Team stats could not be loaded.</string>
+    <string name="nfl_team_ranks_title">League rank</string>
+    <string name="nfl_team_ranks_points_for">Points For</string>
+    <string name="nfl_team_ranks_points_against">Points Against</string>
+    <string name="nfl_team_ranks_point_differential">Point Differential</string>
+    <string name="nfl_team_ranks_win_percentage">Win Percentage</string>
 </resources>

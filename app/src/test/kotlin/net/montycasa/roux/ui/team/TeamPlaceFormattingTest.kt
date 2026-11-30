@@ -1,6 +1,7 @@
 package net.montycasa.roux.ui.team
 
 import net.montycasa.roux.domain.model.Conference
+import net.montycasa.roux.ui.common.ordinal
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

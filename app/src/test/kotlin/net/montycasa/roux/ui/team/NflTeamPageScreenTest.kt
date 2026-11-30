@@ -22,7 +22,9 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
+import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.ClubGame
 import net.montycasa.roux.domain.model.GameId
 import net.montycasa.roux.domain.model.GameState
@@ -33,6 +35,7 @@ import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.ui.theme.RouxTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -233,6 +236,37 @@ class NflTeamPageScreenTest {
         rule.onNodeWithTag("nflTeam.tab.Schedule").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("nflTeam.schedule").assertIsDisplayed()
+    }
+
+    @Test
+    fun theTeamStatsTabShowsTheRanksCardAboveTheCategoryCards() {
+        show(NflTeamPageFixtures.buffalo())
+
+        rule.onNodeWithTag("nflTeam.tab.TeamStats").performClick()
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("nflTeam.ranks").assertIsDisplayed()
+        rule.onNodeWithText("Points For").assertIsDisplayed()
+        val ranks = rule.onNodeWithTag("nflTeam.ranks").fetchSemanticsNode().boundsInRoot
+        val category = rule.onNodeWithTag("nflTeam.statsCategory.passing").fetchSemanticsNode().boundsInRoot
+        assertTrue("the ranks sit above the first category card", ranks.bottom <= category.top)
+    }
+
+    @Test
+    fun aFailedStandingsLoadLeavesTheCategoryCardsInPlace() {
+        show(
+            NflTeamPageFixtures
+                .buffalo()
+                .copy(standings = Loadable(null, Freshness.Missing, LoadError.Network)),
+        )
+
+        rule.onNodeWithTag("nflTeam.tab.TeamStats").performClick()
+        rule.waitForIdle()
+
+        // No ranking means no card at all - not an empty one and not an error block - but the statistics are
+        // their own request and stay exactly where they were.
+        rule.onAllNodesWithTag("nflTeam.ranks").assertCountEquals(0)
+        rule.onNodeWithTag("nflTeam.statsCategory.passing").assertIsDisplayed()
     }
 
     @Test

@@ -34,6 +34,7 @@ import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.model.NflStatCategory
 import net.montycasa.roux.domain.model.NflStatLine
 import net.montycasa.roux.domain.model.NflTeamStatistics
+import net.montycasa.roux.domain.policy.NflLeagueRanking
 import net.montycasa.roux.ui.common.LoadFailure
 
 /**
@@ -43,10 +44,12 @@ import net.montycasa.roux.ui.common.LoadFailure
 private val VALUE_WIDTH = 64.dp
 
 /**
- * The Team Stats tab: the club's season values, one card per category, in the feed's own order.
+ * The Team Stats tab: the club's league ranks above its season values, one card per category, in the feed's own order.
  *
- * Nothing about the categories is typed here - the headings and the labels are the feed's `displayName` values, and the
- * value is its `displayValue`, the only value every stat line carries.
+ * The ranks card is drawn only when [ranking] is non-null: it comes from the standings, which are their own request,
+ * so a statistics failure below it cannot take it away and a standings failure above it cannot take the categories
+ * away. Nothing about the categories is typed here - the headings and the labels are the feed's `displayName` values,
+ * and the value is its `displayValue`, the only value every stat line carries.
  *
  * One stat is one line. The feed also states a per-game figure for some stats, but it states those stats themselves
  * ("Net Passing Yards Per Game" is a row of its own), so drawing the second figure under the total made the tab a ragged
@@ -58,49 +61,9 @@ internal fun NflTeamStatsList(
     statistics: NflTeamStatistics?,
     isLoading: Boolean,
     error: LoadError?,
+    ranking: NflLeagueRanking?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
-) {
-    when {
-        statistics != null -> {
-            NflTeamStatsCards(statistics, modifier)
-        }
-
-        error != null -> {
-            LoadFailure(
-                message = stringResource(R.string.nfl_team_stats_failed),
-                onRetry = onRetry,
-                retryTag = "nflTeam.statsRetry",
-                modifier = modifier,
-                tagPrefix = "nflTeam.stats",
-            )
-        }
-
-        isLoading -> {
-            Text(
-                text = stringResource(R.string.nfl_team_stats_loading),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = modifier.padding(16.dp).testTag("nflTeam.statsLoading"),
-            )
-        }
-
-        else -> {
-            LoadFailure(
-                message = stringResource(R.string.nfl_team_stats_failed),
-                onRetry = onRetry,
-                retryTag = "nflTeam.statsRetry",
-                modifier = modifier,
-                tagPrefix = "nflTeam.stats",
-            )
-        }
-    }
-}
-
-/** One card per category, so a section boundary is a shape rather than a gap. */
-@Composable
-private fun NflTeamStatsCards(
-    statistics: NflTeamStatistics,
-    modifier: Modifier,
 ) {
     LazyColumn(
         modifier = modifier.testTag("nflTeam.stats"),
@@ -117,8 +80,51 @@ private fun NflTeamStatsCards(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        items(statistics.categories, key = { it.name }) { category ->
-            CategoryCard(category)
+        // The ranks come from the standings, so they draw whenever that answer arrived, whether or not the
+        // statistics card below did. With no ranking there is no item at all: no empty card and no gap.
+        if (ranking != null) {
+            item(key = "ranks") {
+                NflRanksCard(ranking)
+            }
+        }
+        when {
+            statistics != null -> {
+                items(statistics.categories, key = { it.name }) { category ->
+                    CategoryCard(category)
+                }
+            }
+
+            error != null -> {
+                item(key = "failure") {
+                    LoadFailure(
+                        message = stringResource(R.string.nfl_team_stats_failed),
+                        onRetry = onRetry,
+                        retryTag = "nflTeam.statsRetry",
+                        tagPrefix = "nflTeam.stats",
+                    )
+                }
+            }
+
+            isLoading -> {
+                item(key = "loading") {
+                    Text(
+                        text = stringResource(R.string.nfl_team_stats_loading),
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.padding(vertical = 8.dp).testTag("nflTeam.statsLoading"),
+                    )
+                }
+            }
+
+            else -> {
+                item(key = "failure") {
+                    LoadFailure(
+                        message = stringResource(R.string.nfl_team_stats_failed),
+                        onRetry = onRetry,
+                        retryTag = "nflTeam.statsRetry",
+                        tagPrefix = "nflTeam.stats",
+                    )
+                }
+            }
         }
     }
 }

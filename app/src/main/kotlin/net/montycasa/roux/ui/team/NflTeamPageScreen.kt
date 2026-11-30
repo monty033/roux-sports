@@ -135,6 +135,7 @@ fun NflTeamPageScreen(
                             statistics = state.statistics,
                             isLoading = state.statisticsLoading,
                             error = state.statisticsError,
+                            ranking = state.ranking,
                             onRetry = onStatsRetry,
                             modifier = Modifier.fillMaxSize(),
                         )
