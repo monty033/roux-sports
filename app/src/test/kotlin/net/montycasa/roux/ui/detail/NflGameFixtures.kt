@@ -4,8 +4,10 @@ import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.GameId
 import net.montycasa.roux.domain.model.GameState
 import net.montycasa.roux.domain.model.League
+import net.montycasa.roux.domain.model.NflBroadcast
 import net.montycasa.roux.domain.model.NflGameClub
 import net.montycasa.roux.domain.model.NflGameDetail
+import net.montycasa.roux.domain.model.NflGameInfo
 import net.montycasa.roux.domain.model.NflGameStatus
 import net.montycasa.roux.domain.model.NflLeader
 import net.montycasa.roux.domain.model.NflLeaderCategory
@@ -371,5 +373,19 @@ internal object NflGameFixtures {
             name = name,
             displayName = displayName,
             leaders = listOf(NflLeader(athlete, value)),
+        )
+
+    /**
+     * The same game with the facts the feed states about itself: a stadium, its city, and one national carrier. The
+     * plain [finalDetail] carries none, because a finished game's payload comes back without a broadcast list.
+     */
+    fun finalDetailWithInfo(): NflGameDetail =
+        finalDetail().copy(
+            info =
+                NflGameInfo(
+                    venueName = "Ford Field",
+                    venueCity = "Detroit",
+                    broadcasts = listOf(NflBroadcast("Prime Video", isNational = true), NflBroadcast("FOX")),
+                ),
         )
 }

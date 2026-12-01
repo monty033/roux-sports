@@ -145,14 +145,17 @@ private fun NflGamePage(
         if (detail.away.quarterScores.isNotEmpty() || detail.home.quarterScores.isNotEmpty()) {
             QuarterScores(detail = detail)
         }
-        if (detail.scoring.isNotEmpty()) {
-            ScoringByQuarter(detail = detail)
-        }
         if (detail.teamStats.isNotEmpty()) {
             TeamStats(detail = detail)
         }
+        if (detail.scoring.isNotEmpty()) {
+            ScoringByQuarter(detail = detail)
+        }
         if (detail.leaders.any { it.categories.isNotEmpty() }) {
             Leaders(detail = detail, onPlayerClick = onPlayerClick)
+        }
+        if (!detail.info.isEmpty) {
+            GameInfoCard(detail = detail)
         }
         if (state.detail.freshness is Freshness.Stale) {
             Text(
@@ -408,9 +411,11 @@ private fun statusText(
 @Composable
 private fun QuarterScores(detail: NflGameDetail) {
     val labels = quarterLabels(detail)
-    GameSection(
+    SectionCard(
         title = stringResource(R.string.nfl_game_scoring_title),
         tag = "nflGame.section.quarter",
+        loadable = Loadable(Unit, Freshness.Fresh, null),
+        failureLabel = "",
     ) {
         Column(Modifier.testTag("nflGame.quarter.table")) {
             Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -507,9 +512,11 @@ private fun quarterValues(
 
 @Composable
 private fun ScoringByQuarter(detail: NflGameDetail) {
-    GameSection(
+    SectionCard(
         title = stringResource(R.string.nfl_game_scoring_summary_title),
         tag = "nflGame.section.scoring",
+        loadable = Loadable(Unit, Freshness.Fresh, null),
+        failureLabel = "",
     ) {
         detail.scoring.forEachIndexed { index, quarter ->
             if (index > 0) {
@@ -607,78 +614,66 @@ private fun runningScore(play: NflScoringPlay): String {
 
 @Composable
 private fun TeamStats(detail: NflGameDetail) {
-    GameSection(
+    SectionCard(
         title = stringResource(R.string.nfl_game_stats_title),
         tag = "nflGame.section.stats",
+        loadable = Loadable(detail.teamStats, Freshness.Fresh, null),
+        failureLabel = "",
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                detail.away.team.abbrev,
-                modifier = Modifier.width(STAT_WIDTH).testTag("nflGame.stats.away"),
-                style = MaterialTheme.typography.labelSmall,
-                color = LocalRouxAccents.current.muted,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                detail.home.team.abbrev,
-                modifier = Modifier.width(STAT_WIDTH).testTag("nflGame.stats.home"),
-                textAlign = TextAlign.End,
-                style = MaterialTheme.typography.labelSmall,
-                color = LocalRouxAccents.current.muted,
-            )
-        }
-        detail.teamStats.forEach { stat -> TeamStatRow(stat) }
+        ComparisonRows(
+            awayAbbrev = detail.away.team.abbrev,
+            homeAbbrev = detail.home.team.abbrev,
+            rows =
+                detail.teamStats.map { stat ->
+                    ComparisonRow(
+                        label = statLabel(stat.name),
+                        awayText = stat.away.orEmpty(),
+                        homeText = stat.home.orEmpty(),
+                        awayValue = stat.awayValue,
+                        homeValue = stat.homeValue,
+                        tag = "nflGame.stat.${stat.name}",
+                    )
+                },
+            awayTag = "nflGame.stats.away",
+            homeTag = "nflGame.stats.home",
+        )
     }
 }
 
+/**
+ * Where and how to watch, the last card on the page, exactly as hockey states it.
+ *
+ * The whole card is absent when the payload states neither: a finished game's broadcast list comes back empty, and an
+ * empty "Where to watch" row would read as a game nobody carried.
+ */
 @Composable
-private fun TeamStatRow(stat: NflTeamStatComparison) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp)
-            .testTag("nflGame.stat.${stat.name}"),
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                stat.away.orEmpty(),
-                modifier = Modifier.width(STAT_WIDTH).testTag("nflGame.stat.${stat.name}.away"),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold,
-            )
-            Text(
-                statLabel(stat.name),
-                modifier = Modifier.weight(1f).testTag("nflGame.stat.${stat.name}.label"),
-                textAlign = TextAlign.Center,
-                style = MaterialTheme.typography.labelSmall,
-                color = LocalRouxAccents.current.muted,
-            )
-            Text(
-                stat.home.orEmpty(),
-                modifier = Modifier.width(STAT_WIDTH).testTag("nflGame.stat.${stat.name}.home"),
-                textAlign = TextAlign.End,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Bold,
+private fun GameInfoCard(detail: NflGameDetail) {
+    SectionCard(
+        title = stringResource(R.string.nfl_game_info_title),
+        tag = "nflGame.section.info",
+        loadable = Loadable(detail.info, Freshness.Fresh, null),
+        failureLabel = "",
+    ) { info ->
+        val venue = listOfNotNull(info.venueName, info.venueCity).joinToString(" · ")
+        if (venue.isNotEmpty()) {
+            InfoRow(
+                label = stringResource(R.string.nfl_game_info_venue),
+                value = venue,
+                tag = "nflGame.info.venue",
             )
         }
-        val awayValue = stat.awayValue
-        val homeValue = stat.homeValue
-        if (awayValue != null && homeValue != null) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .testTag("nflGame.stat.${stat.name}.bar"),
-            ) {
-                SplitBar(
-                    awayValue = awayValue,
-                    homeValue = homeValue,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+        val networks =
+            info.broadcasts
+                .sortedBy { if (it.isNational) 0 else 1 }
+                .map { it.network }
+                .distinct()
+                .take(3)
+        if (networks.isNotEmpty()) {
+            InfoRow(
+                label = stringResource(R.string.nfl_game_info_watch),
+                value = networks.joinToString(" · "),
+                tag = "nflGame.info.watch",
+            )
         }
     }
 }
@@ -701,9 +696,11 @@ private fun Leaders(
     detail: NflGameDetail,
     onPlayerClick: (NflPlayerId) -> Unit,
 ) {
-    GameSection(
+    SectionCard(
         title = stringResource(R.string.nfl_game_leaders_title),
         tag = "nflGame.section.leaders",
+        loadable = Loadable(Unit, Freshness.Fresh, null),
+        failureLabel = "",
     ) {
         val clubs =
             listOf(detail.away, detail.home)
@@ -775,33 +772,6 @@ private fun LeaderLine(
 }
 
 @Composable
-private fun GameSection(
-    title: String,
-    tag: String,
-    content: @Composable () -> Unit,
-) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .padding(bottom = 10.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(14.dp)
-            .testTag(tag),
-    ) {
-        Text(
-            title.uppercase(),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            letterSpacing = 0.6.sp,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.height(8.dp))
-        content()
-    }
-}
-
-@Composable
 private fun quarterLabel(number: Int): String =
     when {
         number in 1..REGULATION_QUARTERS -> stringResource(R.string.nfl_game_quarter, number)
@@ -820,6 +790,5 @@ private val HERO_CREST = 38.dp
  * the name on the row without touching the shared grid's own constant.
  */
 private val QUARTER_COLUMN = 30.dp
-private val STAT_WIDTH = 46.dp
-private val LEADERS_CREST = 24.dp
+private val LEADERS_CREST = 26.dp
 private val LEADER_CATEGORY_WIDTH = 96.dp

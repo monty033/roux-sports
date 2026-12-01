@@ -19,8 +19,10 @@ import net.montycasa.roux.data.nfl.dto.NflSummaryCompetitionDto
 import net.montycasa.roux.data.nfl.dto.NflSummaryDto
 import net.montycasa.roux.data.nhl.ParseResult
 import net.montycasa.roux.domain.model.League
+import net.montycasa.roux.domain.model.NflBroadcast
 import net.montycasa.roux.domain.model.NflGameClub
 import net.montycasa.roux.domain.model.NflGameDetail
+import net.montycasa.roux.domain.model.NflGameInfo
 import net.montycasa.roux.domain.model.NflGameStatus
 import net.montycasa.roux.domain.model.NflLeader
 import net.montycasa.roux.domain.model.NflLeaderCategory
@@ -114,6 +116,7 @@ internal object NflSummaryAdapter {
                 scoring = scoring,
                 teamStats = payload.boxscore.comparisonRows(),
                 leaders = payload.leaders.orEmpty().mapNotNull { it.toTeamLeaders() },
+                info = payload.toGameInfo(),
             ),
         )
     }
@@ -193,6 +196,52 @@ internal object NflSummaryAdapter {
             ?.let { it.displayValue ?: it.summary }
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
+
+    /**
+     * The venue and the carriers, each read only when the payload states it.
+     *
+     * `broadcasts` sits at the top level of the summary and is a list of objects whose network is `media.shortName`
+     * (falling back to `station`); `market.type` is the word "National" or "Home". The list is empty for any game that
+     * has finished, so the card that draws it hides rather than claiming the game was never televised.
+     */
+    private fun NflSummaryDto.toGameInfo(): NflGameInfo {
+        val venue = gameInfo?.venue
+        val broadcasts =
+            broadcasts
+                .orEmpty()
+                .mapNotNull { broadcast ->
+                    val network =
+                        broadcast.media
+                            ?.shortName
+                            ?.trim()
+                            ?.takeIf { it.isNotEmpty() }
+                            ?: broadcast.media
+                                ?.name
+                                ?.trim()
+                                ?.takeIf { it.isNotEmpty() }
+                            ?: broadcast.station?.trim()?.takeIf { it.isNotEmpty() }
+                    network?.let {
+                        NflBroadcast(
+                            network = it,
+                            isNational =
+                                broadcast.market
+                                    ?.type
+                                    ?.trim()
+                                    .equals("National", ignoreCase = true),
+                        )
+                    }
+                }.distinctBy { it.network.lowercase() }
+        return NflGameInfo(
+            venueName = venue?.fullName?.trim()?.takeIf { it.isNotEmpty() },
+            venueCity =
+                venue
+                    ?.address
+                    ?.city
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() },
+            broadcasts = broadcasts,
+        )
+    }
 
     private fun NflCompetitorDto.toTeamRef(): TeamRef {
         val team = team

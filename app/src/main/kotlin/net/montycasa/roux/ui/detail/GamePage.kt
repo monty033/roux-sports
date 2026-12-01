@@ -213,17 +213,6 @@ private fun ThreeStars(landing: GameLanding) {
     }
 }
 
-@Composable
-private fun InfoRow(
-    label: String,
-    value: String,
-) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = LocalRouxAccents.current.muted)
-        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-    }
-}
-
 /**
  * The four cards a game that has not started can show, in page order. Each hides on its own when its source is empty,
  * so a game the feed knows little about shows only what it has.

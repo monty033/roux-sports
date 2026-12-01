@@ -12,6 +12,53 @@ data class NflSummaryDto(
     val scoringPlays: List<NflScoringPlayDto>? = null,
     val boxscore: NflBoxscoreDto? = null,
     val leaders: List<NflLeadersTeamDto>? = null,
+    val gameInfo: NflGameInfoDto? = null,
+    val broadcasts: List<NflSummaryBroadcastDto>? = null,
+)
+
+/**
+ * Where the game was played. The venue's own name is `fullName` and the place is nested under `address`, so a stadium
+ * reads as "Ford Field · Detroit" rather than as the bare building.
+ */
+@Serializable
+data class NflGameInfoDto(
+    val venue: NflVenueDto? = null,
+    val attendance: Int? = null,
+)
+
+@Serializable
+data class NflVenueDto(
+    val fullName: String? = null,
+    val address: NflVenueAddressDto? = null,
+)
+
+@Serializable
+data class NflVenueAddressDto(
+    val city: String? = null,
+)
+
+/**
+ * Who carried the game. The summary sends this as a top-level list and only while the game is still ahead of the
+ * reader - a finished game's list is empty, which is why the card hides rather than saying "not available".
+ *
+ * The network's name lives in `media.shortName` (or `station`); `market.type` says whether it was national.
+ */
+@Serializable
+data class NflSummaryBroadcastDto(
+    val station: String? = null,
+    val media: NflSummaryBroadcastMediaDto? = null,
+    val market: NflSummaryBroadcastMarketDto? = null,
+)
+
+@Serializable
+data class NflSummaryBroadcastMediaDto(
+    val shortName: String? = null,
+    val name: String? = null,
+)
+
+@Serializable
+data class NflSummaryBroadcastMarketDto(
+    val type: String? = null,
 )
 
 @Serializable

@@ -37,6 +37,38 @@ class NflSummaryAdapterTest {
     }
 
     @Test
+    fun theVenueIsTheBuildingAndThePlaceItSitsIn() {
+        // The payload nests the city under the venue's address; printing `fullName` alone would say "Ford Field" and
+        // leave the reader to know where that is.
+        val detail = parse("nfl-game-401872923.json")
+
+        assertEquals("Ford Field", detail.info.venueName)
+        assertEquals("Detroit", detail.info.venueCity)
+        // A finished game's broadcast list comes back empty, which is what tells the card to draw nothing.
+        assertTrue(detail.info.broadcasts.isEmpty())
+    }
+
+    @Test
+    fun aCarrierIsReadFromTheFieldTheSummaryPutsItIn() {
+        // Captured shape, from `summary?event=401873096` on 2026-12-01: the network is `media.shortName` and the market
+        // is an object whose `type` reads "National", not the plain string a scoreboard's listing carries.
+        val withTv =
+            mutate("nfl-game-401872923.json") { root ->
+                root["broadcasts"] =
+                    Json.parseToJsonElement(
+                        """[{"station":"Prime Video","market":{"id":"1","type":"National"},"media":{"shortName":"Prime Video","name":"Prime Video"},"isNational":true}]""",
+                    )
+            }
+
+        assertEquals(listOf("Prime Video"), withTv.info.broadcasts.map { it.network })
+        assertTrue(
+            withTv.info.broadcasts
+                .single()
+                .isNational,
+        )
+    }
+
+    @Test
     fun eachClubIsNamedByItsOwnNameAndNotItsFullOne() {
         // The summary's team objects send `name: "Lions"` and never `shortDisplayName`, so a club page titled from the
         // short name printed "Detroit Lions Player Stats" on the device while the fixture-fed screenshot said "Lions".

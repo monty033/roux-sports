@@ -20,6 +20,29 @@ data class NflGameDetail(
     val teamStats: List<NflTeamStatComparison> = emptyList(),
     /** One entry per club the feed named, in feed order. A club with no category keeps its empty entry. */
     val leaders: List<NflTeamLeaders> = emptyList(),
+    /** Where it was played and who carried it. Empty when the feed states neither, and the card draws nothing. */
+    val info: NflGameInfo = NflGameInfo(),
+)
+
+/**
+ * The facts a game page states about itself, in the order hockey states them: the place, then the way to watch.
+ *
+ * A finished game's broadcast list is empty in the payload - the feed clears it once the game is over - so a card built
+ * from this must hide when it has nothing rather than print "not available".
+ */
+data class NflGameInfo(
+    val venueName: String? = null,
+    val venueCity: String? = null,
+    val broadcasts: List<NflBroadcast> = emptyList(),
+) {
+    val isEmpty: Boolean
+        get() = venueName == null && broadcasts.isEmpty()
+}
+
+/** One carrier. [isNational] is the feed's own market call, which decides the order the networks are listed in. */
+data class NflBroadcast(
+    val network: String,
+    val isNational: Boolean = false,
 )
 
 /**
