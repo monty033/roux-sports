@@ -1,8 +1,11 @@
 package net.montycasa.roux.data.nfl
 
+import io.ktor.http.URLProtocol
+import io.ktor.http.Url
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import net.montycasa.roux.data.net.EspnHttpClientFactory
 import net.montycasa.roux.data.nfl.dto.NflBoxscoreDto
 import net.montycasa.roux.data.nfl.dto.NflBoxscoreStatDto
 import net.montycasa.roux.data.nfl.dto.NflBoxscoreTeamDto
@@ -305,6 +308,7 @@ internal object NflSummaryAdapter {
                                     athleteId = athlete.id?.takeIf { it.isNotBlank() },
                                     athleteName = athleteName,
                                     values = line.stats.orEmpty(),
+                                    headshotUrl = athlete.headshot?.href?.takeIf { it.isOnArtworkHost() },
                                 )
                             }
                         if (rows.isEmpty()) return@mapNotNull null
@@ -376,6 +380,14 @@ internal object NflSummaryAdapter {
     }
 
     private fun NflLeaderAthleteDto?.toLeaderName(): String? = this?.displayName?.trim()?.takeIf { it.isNotEmpty() }
+
+    private fun String.isOnArtworkHost(): Boolean =
+        try {
+            val url = Url(this)
+            url.protocol == URLProtocol.HTTPS && url.host == EspnHttpClientFactory.LOGO_HOST
+        } catch (_: IllegalArgumentException) {
+            false
+        }
 
     /** The feed writes kickoffs without seconds; only the missing `:00` is supplied. */
     private fun String?.toInstantOrNull(): Instant? {

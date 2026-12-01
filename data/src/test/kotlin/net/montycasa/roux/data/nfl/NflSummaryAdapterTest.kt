@@ -167,6 +167,11 @@ class NflSummaryAdapterTest {
         assertEquals("4360689", shough.athleteId)
         assertEquals("Tyler Shough", shough.athleteName)
         assertEquals(listOf("35/56", "410", "7.3", "3", "2", "5-32", "47.6", "87.6"), shough.values)
+        assertEquals(
+            "the summary athlete's own headshot is mapped for the row",
+            "https://a.espncdn.com/i/headshots/nfl/players/full/4360689.png",
+            shough.headshotUrl,
+        )
 
         val goff =
             detail.home.playerTables

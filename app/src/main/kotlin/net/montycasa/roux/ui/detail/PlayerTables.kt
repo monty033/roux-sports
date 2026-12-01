@@ -74,7 +74,7 @@ internal fun PlayerTables(
         blocks.forEachIndexed { index, block ->
             if (index > 0) PeriodDivider(tag = PLAYER_DIVIDER_TAG)
             Column(Modifier.testTag("${block.tag}.block")) {
-                RosterTable(
+                PlayerStatTable(
                     tag = block.tag,
                     heading = block.heading,
                     headers = block.headers,
@@ -90,21 +90,21 @@ private data class RosterBlock(
     val heading: String,
     val tag: String,
     val headers: List<String>,
-    val rows: List<PlayerRow>,
+    val rows: List<PlayerRow<Long>>,
 )
 
 /** One player's line. The id is what makes the row a door: without it there is no page to open. */
-private data class PlayerRow(
+internal data class PlayerRow<T>(
     val name: String,
     val values: List<String>,
-    val playerId: Long?,
+    val playerId: T?,
     val mugshotUrl: String? = null,
 )
 
 private fun skaterRow(
     line: SkaterLine,
     seasonStartYear: Int?,
-): PlayerRow =
+): PlayerRow<Long> =
     // The name is the name; position is no longer a column, so the stats start at goals.
     PlayerRow(
         line.skater.name,
@@ -125,7 +125,7 @@ private fun skaterRow(
 private fun goalieRow(
     line: GoalieLine,
     seasonStartYear: Int?,
-): PlayerRow =
+): PlayerRow<Long> =
     PlayerRow(
         line.goalie.name,
         listOf(
@@ -141,17 +141,26 @@ private fun goalieRow(
 private val GOALIE_COLUMNS = listOf("SA", "SV", "SV%", "GAA")
 private val SKATER_COLUMNS = listOf("G", "AST", "P", "+/-", "SOG", "PIM", "TOI", "FO%")
 
+/**
+ * One player-stat block, shared by both sports.
+ *
+ * The group word is the first cell of the header row, in the name column, so it reads as that table's own title rather
+ * than a heading floating above it. The name column and its photos stay pinned while only the numbers scroll sideways.
+ * Hockey's geometry is the default; a sport whose labels are wider can pass its own stat-column width without moving
+ * hockey's.
+ */
 @Composable
-private fun RosterTable(
+internal fun <T> PlayerStatTable(
     tag: String,
     heading: String,
     headers: List<String>,
-    rows: List<PlayerRow>,
-    onPlayerClick: (Long) -> Unit,
+    rows: List<PlayerRow<T>>,
+    onPlayerClick: (T) -> Unit,
+    statColumnWidth: Dp = STAT_COLUMN.dp,
 ) {
     // One scroll state for the whole group, so a name and its numbers stay on the same row while the columns move.
     val scroll = rememberScrollState()
-    Column(Modifier.fillMaxWidth()) {
+    Column(Modifier.fillMaxWidth().testTag("$tag.table")) {
         Row(Modifier.fillMaxWidth().height(ROW_HEADER_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier.width(NAME_COLUMN.dp).height(ROW_HEADER_HEIGHT),
@@ -173,28 +182,38 @@ private fun RosterTable(
                     .testTag(tag),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                headers.forEach { StatHeader(it) }
+                headers.forEach { StatHeader(it, statColumnWidth, "$tag.header.$it") }
                 Spacer(Modifier.width(TABLE_EDGE_BUFFER))
             }
         }
-        rows.forEach { row ->
+        rows.forEachIndexed { index, row ->
+            val rowTag = "$tag.row.$index"
             // A player with an id is a door to their page; one without stays plain text rather than a dead control.
             val action =
                 row.playerId?.let { id ->
                     Modifier.listRow().clickable { onPlayerClick(id) }
                 } ?: Modifier
             Row(
-                Modifier.fillMaxWidth().heightIn(min = ROW_HEIGHT).then(action),
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = ROW_HEIGHT)
+                    .then(action)
+                    .testTag(rowTag),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row(
                     Modifier.width(NAME_COLUMN.dp).heightIn(min = ROW_HEIGHT),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PlayerMugshotImage(row.mugshotUrl, name = row.name, tag = "$tag.${row.playerId ?: row.name}")
+                    // The row tag and the id tag both exist: the row identifies the athlete positionally, while the
+                    // id tag is the one hockey has always used for its mugshot.
+                    Box(Modifier.testTag("$rowTag.mugshot")) {
+                        PlayerMugshotImage(row.mugshotUrl, name = row.name, tag = "$tag.${row.playerId ?: row.name}")
+                    }
                     Spacer(Modifier.width(MUGSHOT_GAP))
                     Text(
                         row.name,
+                        modifier = Modifier.testTag("$rowTag.name"),
                         style = MaterialTheme.typography.bodyMedium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -204,7 +223,9 @@ private fun RosterTable(
                     Modifier.weight(1f).heightIn(min = ROW_HEIGHT).horizontalScroll(scroll),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    row.values.forEach { StatCell(it) }
+                    row.values.forEachIndexed { valueIndex, value ->
+                        StatCell(value, statColumnWidth, "$rowTag.value.$valueIndex")
+                    }
                     Spacer(Modifier.width(TABLE_EDGE_BUFFER))
                 }
             }
@@ -289,13 +310,18 @@ internal fun PlayerMugshotImage(
 }
 
 @Composable
-private fun StatCell(text: String) {
+private fun StatCell(
+    text: String,
+    statColumnWidth: Dp,
+    tag: String,
+) {
     Box(
-        Modifier.width(STAT_COLUMN.dp).height(ROW_HEIGHT),
+        Modifier.width(statColumnWidth).height(ROW_HEIGHT),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text,
+            modifier = Modifier.testTag(tag),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
@@ -304,13 +330,18 @@ private fun StatCell(text: String) {
 }
 
 @Composable
-private fun StatHeader(text: String) {
+private fun StatHeader(
+    text: String,
+    statColumnWidth: Dp,
+    tag: String,
+) {
     Box(
-        Modifier.width(STAT_COLUMN.dp).height(ROW_HEADER_HEIGHT),
+        Modifier.width(statColumnWidth).height(ROW_HEADER_HEIGHT),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text,
+            modifier = Modifier.testTag(tag),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.labelSmall,
             color = LocalRouxAccents.current.muted,

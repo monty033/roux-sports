@@ -4,9 +4,7 @@ package net.montycasa.roux.ui.detail
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -34,7 +32,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -196,130 +193,34 @@ private fun NflPlayerTables(
     Column {
         tables.forEachIndexed { index, table ->
             if (index > 0) PeriodDivider(tag = "nflGame.players.$abbreviation.divider")
-            NflPlayerTableBlock(abbreviation = abbreviation, table = table, onPlayerClick = onPlayerClick)
+            val tag = "nflGame.players.$abbreviation.${table.category}"
+            PlayerStatTable(
+                tag = tag,
+                heading = playerCategoryHeading(table.category),
+                headers = table.labels,
+                rows =
+                    table.rows.map { row ->
+                        PlayerRow(
+                            name = row.athleteName,
+                            values = row.values,
+                            playerId = row.athleteId,
+                            mugshotUrl = row.headshotUrl,
+                        )
+                    },
+                onPlayerClick = { athleteId -> onPlayerClick(NflPlayerId(athleteId)) },
+                statColumnWidth = PLAYER_STAT_COLUMN,
+            )
         }
     }
 }
 
 /**
- * One player-stat block: the category heading, the feed's labels, then one row per athlete.
- *
- * The table is as wide as its columns need; the sideways scroll is attached only when that width exceeds the viewport.
- * A fitting table therefore leaves horizontal drags to the pager, exactly as the football standings table does.
- */
-@Composable
-private fun NflPlayerTableBlock(
-    abbreviation: String,
-    table: NflPlayerTable,
-    onPlayerClick: (NflPlayerId) -> Unit,
-) {
-    val heading = playerCategoryHeading(table.category)
-    Column(Modifier.padding(top = 2.dp)) {
-        Text(
-            heading,
-            modifier = Modifier.testTag("nflGame.players.$abbreviation.${table.category}.heading"),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Spacer(Modifier.height(2.dp))
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val nameWidth = PLAYER_NAME_COLUMN
-            val statWidth = PLAYER_STAT_COLUMN
-            val needed = nameWidth + statWidth * table.labels.size
-            val tableWidth = if (needed > maxWidth) needed else maxWidth
-            val scroll = rememberScrollState()
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .then(if (needed > maxWidth) Modifier.horizontalScroll(scroll) else Modifier)
-                    .testTag("nflGame.players.$abbreviation.${table.category}.table"),
-            ) {
-                Column(Modifier.width(tableWidth)) {
-                    Row(
-                        Modifier.width(tableWidth).height(PLAYER_HEADER_HEIGHT),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Spacer(Modifier.weight(1f))
-                        table.labels.forEach { label ->
-                            Box(
-                                Modifier.width(statWidth),
-                                contentAlignment = Alignment.CenterEnd,
-                            ) {
-                                Text(
-                                    label,
-                                    modifier =
-                                        Modifier.testTag(
-                                            "nflGame.players.$abbreviation.${table.category}.header.$label",
-                                        ),
-                                    textAlign = TextAlign.End,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = LocalRouxAccents.current.muted,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                    table.rows.forEachIndexed { index, row ->
-                        val athleteId = row.athleteId
-                        val action =
-                            athleteId?.let { id ->
-                                Modifier.clickable(role = Role.Button) { onPlayerClick(NflPlayerId(id)) }
-                            } ?: Modifier
-                        Row(
-                            Modifier
-                                .width(tableWidth)
-                                .heightIn(min = PLAYER_ROW_HEIGHT)
-                                .then(action)
-                                .testTag("nflGame.players.$abbreviation.${table.category}.row.$index"),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                row.athleteName,
-                                modifier =
-                                    Modifier
-                                        .weight(1f)
-                                        .padding(end = 8.dp)
-                                        .testTag(
-                                            "nflGame.players.$abbreviation.${table.category}.row.$index.name",
-                                        ),
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            row.values.forEachIndexed { valueIndex, value ->
-                                Box(
-                                    Modifier.width(statWidth),
-                                    contentAlignment = Alignment.CenterEnd,
-                                ) {
-                                    Text(
-                                        value,
-                                        modifier =
-                                            Modifier.testTag(
-                                                "nflGame.players.$abbreviation.${table.category}" +
-                                                    ".row.$index.value.$valueIndex",
-                                            ),
-                                        textAlign = TextAlign.End,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * The heading a club would read for a feed category: a single lowercase word is capitalised, and a camelCase name is
- * split into words with only its first word capitalised ("kickReturns" -> "Kick returns").
+ * The heading a club would read for a feed category: a camelCase name is split into words and the whole heading is
+ * uppercase, matching the group words inside hockey's table headers ("kickReturns" -> "KICK RETURNS").
  */
 internal fun playerCategoryHeading(category: String): String {
     val words = category.replace(Regex("([a-z])([A-Z])"), "$1 $2").lowercase()
-    return words.replaceFirstChar { it.uppercaseChar() }
+    return words.uppercase()
 }
 
 private const val PLAYER_STATS_MISSING = "Player stats were not reported for this game."
@@ -904,10 +805,12 @@ private const val REGULATION_QUARTERS = 4
 private const val OVERTIME = 5
 
 private val HERO_CREST = 38.dp
-private val PLAYER_NAME_COLUMN = 132.dp
-private val PLAYER_STAT_COLUMN = 42.dp
-private val PLAYER_HEADER_HEIGHT = 22.dp
-private val PLAYER_ROW_HEIGHT = 48.dp
+
+/**
+ * Football's stat columns are wider than hockey's 42 dp so the feed's own labels (C/ATT, QBR, RTG, AVG) fit without
+ * clipping at 360 dp. Hockey's constant is untouched; the shared table takes this width only for football.
+ */
+private val PLAYER_STAT_COLUMN = 52.dp
 
 /**
  * Hockey's grid gives each period 40 dp, which is right for at most five columns. A football scoreline has six once

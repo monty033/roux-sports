@@ -1,5 +1,6 @@
 package net.montycasa.roux.ui.detail
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -9,6 +10,7 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -17,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -381,46 +384,145 @@ class NflGameScreenTest {
     }
 
     @Test
-    fun aFittingTableLeavesTheSwipeToThePager() {
-        val fitting =
-            NflGameFixtures.finalDetail().let { detail ->
-                detail.copy(
-                    away = detail.away.copy(playerTables = detail.away.playerTables.filter { it.category == "fumbles" }),
-                )
-            }
-        show(detail = fitting)
+    fun theFirstHeaderRowCarriesTheUppercaseCategoryBesideTheFeedsLabels() {
+        show()
         swipeToAway()
 
+        val heading = rule.onNodeWithTag("nflGame.players.NO.passing.heading").getUnclippedBoundsInRoot()
+        val label = rule.onNodeWithTag("nflGame.players.NO.passing.header.C/ATT").getUnclippedBoundsInRoot()
+        assertEquals("the category is not on the header row", heading.top.value, label.top.value, 1f)
+        assertEquals("the category is not on the header row", heading.bottom.value, label.bottom.value, 1f)
         assertTrue(
-            "a fitting table must not attach a horizontal scroll at all",
-            !hasHorizontalScroll("nflGame.players.NO.fumbles.table"),
+            "the category must sit in the name column, left of the stat labels",
+            heading.right.value <= label.left.value,
         )
-        // The fitting table does not take the drag, so the pager still turns on a short swipe.
+        rule.onNodeWithTag("nflGame.players.NO.passing.heading").assertTextEquals("PASSING")
+        // One header row, not the category heading above a row of its own.
+        rule.onAllNodesWithText("PASSING").assertCountEquals(1)
+    }
+
+    @Test
+    fun onlyTheStatRowScrollsSoTheNameColumnStaysPinned() {
+        show()
+        swipeToAway()
+
+        val nameBefore =
+            rule
+                .onNodeWithTag("nflGame.players.NO.passing.row.0.name", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+        val valueBefore =
+            rule
+                .onNodeWithTag("nflGame.players.NO.passing.row.0.value.0", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+        val statRow = rule.onNodeWithTag("nflGame.players.NO.passing", useUnmergedTree = true)
+        // Stay inside the stat row's own travel: asking for more than it can consume lets the pager take the remainder.
+        statRow.performSemanticsAction(SemanticsActions.ScrollBy) { scrollBy -> scrollBy(100f, 0f) }
+        rule.waitForIdle()
+
+        val nameAfter =
+            rule
+                .onNodeWithTag("nflGame.players.NO.passing.row.0.name", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+        val valueAfter =
+            rule
+                .onNodeWithTag("nflGame.players.NO.passing.row.0.value.0", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+        assertEquals("the pinned name moved when the stat row scrolled", nameBefore.left.value, nameAfter.left.value, 0.1f)
+        assertEquals("the pinned name moved when the stat row scrolled", nameBefore.top.value, nameAfter.top.value, 0.1f)
+        assertTrue("the stat row did not scroll: before=${valueBefore.left} after=${valueAfter.left}", valueAfter.left < valueBefore.left)
+    }
+
+    @Test
+    fun aFootballRowDrawsTheFeedsHeadshotOrInitialsAndClipsNothing() {
+        val passing =
+            NflPlayerTable(
+                category = "passing",
+                labels = listOf("C/ATT", "YDS", "AVG", "TD", "INT", "SACKS", "QBR", "RTG"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "4360689",
+                            athleteName = "Tyler Shough",
+                            values = listOf("35/56", "410", "7.3", "3", "2", "5-32", "47.6", "87.6"),
+                            headshotUrl = "https://a.espncdn.com/i/headshots/nfl/players/full/4360689.png",
+                        ),
+                        NflPlayerLine(
+                            athleteId = "3046779",
+                            athleteName = "Jared Goff",
+                            values = listOf("26/39", "206", "5.3", "2", "0", "1-2", "52.8", "96.7"),
+                        ),
+                    ),
+            )
+        val detail =
+            NflGameFixtures.finalDetail().let { detail ->
+                detail.copy(away = detail.away.copy(playerTables = listOf(passing)))
+            }
+        show(detail = detail)
+        swipeToAway()
+
+        rule.onNodeWithTag("nflGame.players.NO.passing.row.0.mugshot", useUnmergedTree = true).assertExists()
+        rule
+            .onNodeWithTag("nflGame.players.NO.passing.4360689.mugshot.image", useUnmergedTree = true)
+            .assertExists()
+        // Artwork cannot load in the test JVM, so the initials stand in until it does.
+        rule.onNodeWithText("TS", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("nflGame.players.NO.passing.row.1.mugshot", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("nflGame.players.NO.passing.3046779.mugshot.image", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithText("JG", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun categoryHeadingsReadAsUppercaseWords() {
+        assertEquals("PASSING", playerCategoryHeading("passing"))
+        assertEquals("KICK RETURNS", playerCategoryHeading("kickReturns"))
+        assertEquals("PUNT RETURNS", playerCategoryHeading("puntReturns"))
+    }
+
+    @Test
+    fun theClubCardStillNamesTheClubAndItsPlayerStats() {
+        show()
+        swipeToAway()
+
+        rule.onNodeWithText("SAINTS PLAYER STATS").assertExists()
+        rule.onNodeWithTag("nflGame.players.NO.passing.heading").assertTextEquals("PASSING")
+    }
+
+    @Test
+    fun thePagerStillReceivesASwipeFromTheClubPage() {
+        show()
+        swipeToAway()
+
         rule.onNodeWithTag("nflGame.pager").performTouchInput {
-            swipeLeft(startX = right - 20f, endX = right - 140f, durationMillis = 100)
+            swipe(
+                start = Offset(right - 20f, top + 40f),
+                end = Offset(right - 140f, top + 40f),
+                durationMillis = 100,
+            )
         }
         rule.waitForIdle()
         rule.onNodeWithTag("nflGame.page.club.DET").assertExists()
     }
 
     @Test
-    fun aTableTooWideForTheViewportExposesHorizontalScroll() {
+    @Config(qualifiers = "en-rUS-w360dp-h640dp-mdpi")
+    fun thePassingStatRowScrollsAndFitsItsLabels() {
         show()
         swipeToAway()
 
         assertTrue(
-            "the eight-column passing table must attach a horizontal scroll",
-            hasHorizontalScroll("nflGame.players.NO.passing.table"),
+            "the eight-column passing stat row must attach a horizontal scroll",
+            hasHorizontalScroll("nflGame.players.NO.passing"),
         )
-        val travel = horizontalTravel("nflGame.players.NO.passing.table")
+        val travel = horizontalTravel("nflGame.players.NO.passing")
         assertTrue("the eight-column passing table must scroll, travel=$travel", travel > 0f)
-    }
-
-    @Test
-    fun categoryHeadingsReadAsWords() {
-        assertEquals("Passing", playerCategoryHeading("passing"))
-        assertEquals("Kick returns", playerCategoryHeading("kickReturns"))
-        assertEquals("Punt returns", playerCategoryHeading("puntReturns"))
+        listOf("C/ATT", "QBR", "RTG", "AVG").forEach { label ->
+            val layout = textLayout("nflGame.players.NO.passing.header.$label")
+            assertEquals("'$label' wrapped", 1, layout.lineCount)
+            assertTrue(
+                "'$label' is clipped: line=${layout.getLineRight(0)} max=${layout.layoutInput.constraints.maxWidth}",
+                layout.getLineRight(0) <= layout.layoutInput.constraints.maxWidth,
+            )
+        }
     }
 
     private fun swipeToAway(abbreviation: String = "NO") {
