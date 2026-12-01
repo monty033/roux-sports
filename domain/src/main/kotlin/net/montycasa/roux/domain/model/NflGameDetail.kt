@@ -51,11 +51,17 @@ data class NflPlayerTable(
     val rows: List<NflPlayerLine> = emptyList(),
 )
 
-/** One athlete's line. [values] is positional against the table's labels and prints whatever the feed states. */
+/**
+ * One athlete's line. [values] is positional against the table's labels and prints whatever the feed states.
+ *
+ * [headshotUrl] is the summary athlete's own photo when it is on the authorized artwork host, so the game page draws the
+ * same person the roster and player page do rather than inventing a path from the id.
+ */
 data class NflPlayerLine(
     val athleteId: String? = null,
     val athleteName: String,
     val values: List<String> = emptyList(),
+    val headshotUrl: String? = null,
 )
 
 /**

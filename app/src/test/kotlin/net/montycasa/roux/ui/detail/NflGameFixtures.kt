@@ -154,8 +154,9 @@ internal object NflGameFixtures {
                     listOf(
                         NflPlayerLine(
                             athleteId = "4360689",
-                            athleteName = "Tyler Shough",
+                            athleteName = "T. Shough",
                             values = listOf("35/56", "410", "7.3", "3", "2", "5-32", "47.6", "87.6"),
+                            headshotUrl = "https://a.espncdn.com/i/headshots/nfl/players/full/4360689.png",
                         ),
                     ),
             ),
@@ -168,6 +169,7 @@ internal object NflGameFixtures {
                             athleteId = "4241457",
                             athleteName = "Travis Etienne Jr.",
                             values = listOf("9", "46", "5.1", "0", "14"),
+                            headshotUrl = "https://a.espncdn.com/i/headshots/nfl/players/full/4241457.png",
                         ),
                     ),
             ),
@@ -178,8 +180,9 @@ internal object NflGameFixtures {
                     listOf(
                         NflPlayerLine(
                             athleteId = "4360689",
-                            athleteName = "Tyler Shough",
+                            athleteName = "T. Shough",
                             values = listOf("0", "0", "0"),
+                            headshotUrl = "https://a.espncdn.com/i/headshots/nfl/players/full/4360689.png",
                         ),
                     ),
             ),
@@ -194,8 +197,9 @@ internal object NflGameFixtures {
                     listOf(
                         NflPlayerLine(
                             athleteId = "3046779",
-                            athleteName = "Jared Goff",
+                            athleteName = "J. Goff",
                             values = listOf("26/39", "206", "5.3", "2", "0", "1-2", "52.8", "96.7"),
+                            headshotUrl = "https://a.espncdn.com/i/headshots/nfl/players/full/3046779.png",
                         ),
                     ),
             ),
@@ -208,6 +212,7 @@ internal object NflGameFixtures {
                             athleteId = "4429795",
                             athleteName = "Jahmyr Gibbs",
                             values = listOf("29", "156", "5.4", "2", "45"),
+                            headshotUrl = "https://a.espncdn.com/i/headshots/nfl/players/full/4429795.png",
                         ),
                     ),
             ),
@@ -218,8 +223,9 @@ internal object NflGameFixtures {
                     listOf(
                         NflPlayerLine(
                             athleteId = "3046779",
-                            athleteName = "Jared Goff",
+                            athleteName = "J. Goff",
                             values = listOf("0", "0", "0"),
+                            headshotUrl = "https://a.espncdn.com/i/headshots/nfl/players/full/3046779.png",
                         ),
                     ),
             ),
@@ -293,7 +299,7 @@ internal object NflGameFixtures {
                             "5:04",
                             "DET",
                             isHome = true,
-                            text = "Amon-Ra St. Brown 4 Yd pass from Jared Goff (Jake Bates Kick)",
+                            text = "Amon-Ra St. Brown 4 Yd pass from J. Goff (Jake Bates Kick)",
                             awayScore = 24,
                             homeScore = 31,
                         ),
@@ -335,7 +341,7 @@ internal object NflGameFixtures {
                 teamAbbrev = "DET",
                 categories =
                     listOf(
-                        category("passingYards", "Passing Yards", "Jared Goff", "26/39, 206 YDS, 2 TD"),
+                        category("passingYards", "Passing Yards", "J. Goff", "26/39, 206 YDS, 2 TD"),
                         category("rushingYards", "Rushing Yards", "Jahmyr Gibbs", "29 CAR, 156 YDS, 2 TD"),
                         category("receivingYards", "Receiving Yards", "Amon-Ra St. Brown", "10 REC, 67 YDS, 2 TD"),
                         category("sacks", "Sacks", "Aidan Hutchinson", "2"),
@@ -346,7 +352,7 @@ internal object NflGameFixtures {
                 teamAbbrev = "NO",
                 categories =
                     listOf(
-                        category("passingYards", "Passing Yards", "Tyler Shough", "35/56, 410 YDS, 3 TD, 2 INT"),
+                        category("passingYards", "Passing Yards", "T. Shough", "35/56, 410 YDS, 3 TD, 2 INT"),
                         category("rushingYards", "Rushing Yards", "Travis Etienne Jr.", "9 CAR, 46 YDS"),
                         category("receivingYards", "Receiving Yards", "Chris Olave", "10 REC, 182 YDS"),
                         category("sacks", "Sacks", "Carl Granderson", "1"),

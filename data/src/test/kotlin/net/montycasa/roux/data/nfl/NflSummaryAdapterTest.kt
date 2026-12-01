@@ -37,6 +37,18 @@ class NflSummaryAdapterTest {
     }
 
     @Test
+    fun eachClubIsNamedByItsOwnNameAndNotItsFullOne() {
+        // The summary's team objects send `name: "Lions"` and never `shortDisplayName`, so a club page titled from the
+        // short name printed "Detroit Lions Player Stats" on the device while the fixture-fed screenshot said "Lions".
+        val detail = parse("nfl-game-401872923.json")
+
+        assertEquals("Saints", detail.away.team.shortName)
+        assertEquals("Lions", detail.home.team.shortName)
+        assertEquals("New Orleans Saints", detail.away.team.name)
+        assertEquals("Detroit Lions", detail.home.team.name)
+    }
+
+    @Test
     fun quarterScoresAreReadFromTheHeaderForBothClubsInPayloadOrder() {
         val detail = parse("nfl-game-401872923.json")
 
@@ -165,8 +177,13 @@ class NflSummaryAdapterTest {
         assertEquals(listOf("C/ATT", "YDS", "AVG", "TD", "INT", "SACKS", "QBR", "RTG"), passing.labels)
         val shough = passing.rows.first()
         assertEquals("4360689", shough.athleteId)
-        assertEquals("Tyler Shough", shough.athleteName)
+        assertEquals("T. Shough", shough.athleteName)
         assertEquals(listOf("35/56", "410", "7.3", "3", "2", "5-32", "47.6", "87.6"), shough.values)
+        assertEquals(
+            "the summary athlete's own headshot is mapped for the row",
+            "https://a.espncdn.com/i/headshots/nfl/players/full/4360689.png",
+            shough.headshotUrl,
+        )
 
         val goff =
             detail.home.playerTables
@@ -174,7 +191,7 @@ class NflSummaryAdapterTest {
                 .rows
                 .first()
         assertEquals("3046779", goff.athleteId)
-        assertEquals("Jared Goff", goff.athleteName)
+        assertEquals("J. Goff", goff.athleteName)
     }
 
     @Test
@@ -269,8 +286,38 @@ class NflSummaryAdapterTest {
                 .rows
                 .first()
         assertNull("a missing id must stay missing", shough.athleteId)
-        assertEquals("the row still draws with its name", "Tyler Shough", shough.athleteName)
+        assertEquals("the row still draws with its name", "T. Shough", shough.athleteName)
         assertEquals(listOf("35/56", "410", "7.3", "3", "2", "5-32", "47.6", "87.6"), shough.values)
+    }
+
+    @Test
+    fun aLoneFirstNameIsLeftAsTheFeedStatesIt() {
+        // A player the feed gives without a surname has nothing to abbreviate; printing "S." would invent a name.
+        assertEquals("Shough", abbreviatedPlayerName(null, null, "Shough"))
+        assertEquals("T. Shough", abbreviatedPlayerName("Tyler", "Shough", "Tyler Shough"))
+        // With no surname stated there is nothing to keep, so the name is printed as the feed gives it.
+        assertEquals("Tyler Shough", abbreviatedPlayerName(null, null, "Tyler Shough"))
+        assertNull(abbreviatedPlayerName(null, null, null))
+    }
+
+    @Test
+    fun aLeaderUsesTheFeedsOwnShortNameAndAPlayerRowUsesFirstInitialAndLastName() {
+        val detail = parse("nfl-game-401872923.json")
+
+        // Leaders arrive with shortName already in hockey's "J. Goff" shape, so the feed's form is kept verbatim.
+        val homeLeaders = detail.leaders.first { it.teamAbbrev == "DET" }
+        assertEquals(
+            "J. Goff",
+            homeLeaders.categories
+                .first { it.name == "passingYards" }
+                .leaders
+                .first()
+                .athleteName,
+        )
+
+        // Player-table athletes have no shortName, so the name is built from firstName and lastName.
+        val awayPassing = detail.away.playerTables.first { it.category == "passing" }
+        assertEquals("T. Shough", awayPassing.rows.first().athleteName)
     }
 
     @Test

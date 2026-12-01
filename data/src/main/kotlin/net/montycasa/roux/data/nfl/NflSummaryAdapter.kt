@@ -1,8 +1,11 @@
 package net.montycasa.roux.data.nfl
 
+import io.ktor.http.URLProtocol
+import io.ktor.http.Url
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import net.montycasa.roux.data.net.EspnHttpClientFactory
 import net.montycasa.roux.data.nfl.dto.NflBoxscoreDto
 import net.montycasa.roux.data.nfl.dto.NflBoxscoreStatDto
 import net.montycasa.roux.data.nfl.dto.NflBoxscoreTeamDto
@@ -201,7 +204,11 @@ internal object NflSummaryAdapter {
         return TeamRef(
             key = TeamKey(League.NFL, abbreviation),
             name = team?.displayName ?: team?.name,
-            shortName = team?.shortDisplayName,
+            // The summary's team objects state the club in `name` ("Lions") and the place in `location`; they never
+            // send `shortDisplayName`, so reading only that left every football club printing its full name.
+            shortName =
+                team?.shortDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: team?.name?.trim()?.takeIf { it.isNotEmpty() && it != team?.displayName },
             logoUrl = light?.href ?: team?.logo,
             darkLogoUrl = dark?.href,
         )
@@ -300,11 +307,16 @@ internal object NflSummaryAdapter {
                         val rows =
                             category.athletes.orEmpty().mapNotNull { line ->
                                 val athlete = line.athlete
-                                val athleteName = athlete?.displayName?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                                // First initial and last name, the shape hockey's feed hands over, so both sports read
+                                // alike and a name leaves room for the numbers beside it.
+                                val athleteName =
+                                    abbreviatedPlayerName(athlete?.firstName, athlete?.lastName, athlete?.displayName)
+                                        ?: return@mapNotNull null
                                 NflPlayerLine(
-                                    athleteId = athlete.id?.takeIf { it.isNotBlank() },
+                                    athleteId = athlete?.id?.takeIf { it.isNotBlank() },
                                     athleteName = athleteName,
                                     values = line.stats.orEmpty(),
+                                    headshotUrl = athlete?.headshot?.href?.takeIf { it.isOnArtworkHost() },
                                 )
                             }
                         if (rows.isEmpty()) return@mapNotNull null
@@ -375,7 +387,17 @@ internal object NflSummaryAdapter {
         return NflLeaderCategory(name = categoryName, displayName = heading, leaders = lines)
     }
 
-    private fun NflLeaderAthleteDto?.toLeaderName(): String? = this?.displayName?.trim()?.takeIf { it.isNotEmpty() }
+    private fun NflLeaderAthleteDto?.toLeaderName(): String? =
+        this?.shortName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: abbreviatedPlayerName(this?.firstName, this?.lastName, this?.displayName)
+
+    private fun String.isOnArtworkHost(): Boolean =
+        try {
+            val url = Url(this)
+            url.protocol == URLProtocol.HTTPS && url.host == EspnHttpClientFactory.LOGO_HOST
+        } catch (_: IllegalArgumentException) {
+            false
+        }
 
     /** The feed writes kickoffs without seconds; only the missing `:00` is supplied. */
     private fun String?.toInstantOrNull(): Instant? {
@@ -383,4 +405,21 @@ internal object NflSummaryAdapter {
         return runCatching { Instant.parse(raw) }.getOrNull()
             ?: runCatching { Instant.parse(raw.replace(SECONDLESS_KICKOFF, "$1:00Z")) }.getOrNull()
     }
+}
+
+/**
+ * "Tyler Shough" becomes "T. Shough": hockey's feed already states names this way, so football is made to match it
+ * rather than print a full first name that eats the room its numbers need. A player the feed gives without a surname is
+ * printed as stated instead of losing a letter to an invented initial.
+ */
+internal fun abbreviatedPlayerName(
+    firstName: String?,
+    lastName: String?,
+    displayName: String?,
+): String? {
+    val display = displayName?.trim().orEmpty()
+    val last = lastName?.trim().orEmpty()
+    if (last.isEmpty()) return display.takeIf { it.isNotEmpty() }
+    val initial = firstName?.trim()?.firstOrNull() ?: display.firstOrNull() ?: return last
+    return "${initial.uppercaseChar()}. $last"
 }
