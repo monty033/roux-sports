@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,9 +39,10 @@ import net.montycasa.roux.domain.model.NflGameDetail
 import net.montycasa.roux.domain.model.NflGameStatus
 import net.montycasa.roux.domain.model.NflLeaderCategory
 import net.montycasa.roux.domain.model.NflPlayerId
+import net.montycasa.roux.domain.model.NflQuarterScore
 import net.montycasa.roux.domain.model.NflScoringPlay
-import net.montycasa.roux.domain.model.NflScoringQuarter
 import net.montycasa.roux.domain.model.NflTeamStatComparison
+import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.ui.common.LoadFailure
 import net.montycasa.roux.ui.common.TeamNames
 import net.montycasa.roux.ui.team.kickoffLabel
@@ -85,8 +87,11 @@ fun NflGameScreen(
             ) {
                 GameHero(detail = detail, game = game, zone = zone, locale = locale)
 
+                if (detail.away.quarterScores.isNotEmpty() || detail.home.quarterScores.isNotEmpty()) {
+                    QuarterScores(detail = detail)
+                }
                 if (detail.scoring.isNotEmpty()) {
-                    ScoringByQuarter(detail.scoring)
+                    ScoringByQuarter(detail = detail)
                 }
                 if (detail.teamStats.isNotEmpty()) {
                     TeamStats(detail = detail)
@@ -205,13 +210,15 @@ private fun ClubScoreLine(
             Spacer(Modifier.width(12.dp))
             Text(
                 name,
-                modifier = Modifier.weight(1f).testTag("nflGame.hero.$side.name"),
+                modifier = Modifier.testTag("nflGame.hero.$side.name"),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
             )
             if (record != null) {
+                // Beside the name, not at the far edge: the spacer after it is what carries the score to the trailing
+                // edge, so a record never reads as a detached column.
                 Text(
                     record,
                     modifier = Modifier.padding(start = 8.dp).testTag("nflGame.hero.$side.record"),
@@ -220,6 +227,7 @@ private fun ClubScoreLine(
                     maxLines = 1,
                 )
             }
+            Spacer(Modifier.weight(1f))
             if (score != null) {
                 Text(
                     score.toString(),
@@ -270,13 +278,121 @@ private fun statusText(
         }
     }
 
+/**
+ * The game's points as a grid: one column per regulation quarter, an overtime column only when the game had one, then
+ * the published total.
+ *
+ * This is hockey's [PeriodGrid] shape, copied for the quarter set football uses: the shared grid treats its fourth
+ * column as overtime, which is true for a hockey period list but would label football's Q4 as OT. Hockey's drawing is
+ * not edited for that difference.
+ */
 @Composable
-private fun ScoringByQuarter(quarters: List<NflScoringQuarter>) {
+private fun QuarterScores(detail: NflGameDetail) {
+    val labels = quarterLabels(detail)
     GameSection(
         title = stringResource(R.string.nfl_game_scoring_title),
+        tag = "nflGame.section.quarter",
+    ) {
+        Column(Modifier.testTag("nflGame.quarter.table")) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.width(PERIOD_CREST + 6.dp))
+                Spacer(Modifier.weight(1f).padding(end = 8.dp))
+                labels.forEach { label -> QuarterCell(label, header = true, tag = "nflGame.quarter.header.$label") }
+                QuarterCell("T", header = true, tag = "nflGame.quarter.header.T")
+            }
+            QuarterRow(
+                club = detail.away,
+                labels = labels,
+                values = quarterValues(detail.away.quarterScores, labels),
+            )
+            QuarterRow(
+                club = detail.home,
+                labels = labels,
+                values = quarterValues(detail.home.quarterScores, labels),
+            )
+        }
+    }
+}
+
+@Composable
+private fun QuarterRow(
+    club: NflGameClub,
+    labels: List<String>,
+    values: List<Int?>,
+) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.testTag("nflGame.quarter.crest.${club.team.abbrev}")) {
+            TeamLogo(
+                team = club.team,
+                crestSize = PERIOD_CREST,
+                imageTag = "nflGame.logo.quarter.${club.team.abbrev}",
+            )
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(
+            TeamNames.cityAndName(club.team).second,
+            modifier = Modifier.weight(1f).padding(end = 8.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
+        labels.forEachIndexed { index, label ->
+            QuarterCell(
+                text = values.getOrNull(index)?.toString() ?: "—",
+                tag = "nflGame.quarter.${club.team.abbrev}.$label",
+            )
+        }
+        QuarterCell(club.score?.toString() ?: "—", tag = "nflGame.quarter.${club.team.abbrev}.T")
+    }
+}
+
+@Composable
+private fun QuarterCell(
+    text: String,
+    header: Boolean = false,
+    tag: String,
+) {
+    Text(
+        text,
+        modifier = Modifier.width(QUARTER_COLUMN).testTag(tag),
+        textAlign = TextAlign.Center,
+        style = if (header) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodyMedium,
+        color = if (header) LocalRouxAccents.current.muted else MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+/**
+ * The columns a football scoreline needs. Regulation always has four; a fifth entry is overtime, and every late period
+ * shares the single `OT` column the way hockey's summaries do.
+ */
+private fun quarterLabels(detail: NflGameDetail): List<String> {
+    val hasOvertime = (detail.away.quarterScores + detail.home.quarterScores).any { it.period > REGULATION_QUARTERS }
+    return (1..REGULATION_QUARTERS).map { it.toString() } + if (hasOvertime) listOf("OT") else emptyList()
+}
+
+private fun quarterValues(
+    scores: List<NflQuarterScore>,
+    labels: List<String>,
+): List<Int?> =
+    labels.map { label ->
+        if (label == "OT") {
+            scores
+                .filter { it.period > REGULATION_QUARTERS }
+                .mapNotNull { it.points }
+                .takeIf { it.isNotEmpty() }
+                ?.sum()
+        } else {
+            scores.firstOrNull { it.period == label.toInt() }?.points
+        }
+    }
+
+@Composable
+private fun ScoringByQuarter(detail: NflGameDetail) {
+    GameSection(
+        title = stringResource(R.string.nfl_game_scoring_summary_title),
         tag = "nflGame.section.scoring",
     ) {
-        quarters.forEachIndexed { index, quarter ->
+        detail.scoring.forEachIndexed { index, quarter ->
             if (index > 0) {
                 Spacer(Modifier.height(8.dp))
             }
@@ -287,44 +403,69 @@ private fun ScoringByQuarter(quarters: List<NflScoringQuarter>) {
                 fontWeight = FontWeight.SemiBold,
             )
             quarter.plays.forEachIndexed { playIndex, play ->
-                ScoringRow(play = play, quarter = quarter.number, index = playIndex)
+                ScoringRow(
+                    play = play,
+                    quarter = quarter.number,
+                    index = playIndex,
+                    away = detail.away.team,
+                    home = detail.home.team,
+                )
             }
         }
     }
 }
 
+/**
+ * A play row: the scoring club's crest, then the clock and sentence, with the running score at the trailing edge. The
+ * club is introduced by its crest here; no abbreviation is printed in this card.
+ */
 @Composable
 private fun ScoringRow(
     play: NflScoringPlay,
     quarter: Int,
     index: Int,
+    away: TeamRef,
+    home: TeamRef,
 ) {
     val tag = "nflGame.scoring.$quarter.$index"
+    val scoringTeam = if (play.isHome) home else away
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(top = 8.dp)
+            .padding(vertical = 6.dp)
             .testTag(tag),
         verticalAlignment = Alignment.Top,
     ) {
-        Text(
-            play.clock,
-            modifier = Modifier.width(CLOCK_WIDTH).testTag("$tag.clock"),
-            style = MaterialTheme.typography.labelMedium,
-            color = LocalRouxAccents.current.muted,
-            maxLines = 1,
-        )
+        Box(
+            Modifier
+                .size(ROW_CREST)
+                .testTag("$tag.crest.${scoringTeam.abbrev}"),
+        ) {
+            TeamLogo(
+                team = scoringTeam,
+                crestSize = ROW_CREST,
+                imageTag = "nflGame.logo.scoring.$quarter.$index.${scoringTeam.abbrev}",
+            )
+        }
+        Spacer(Modifier.width(CREST_GAP))
         Column(Modifier.weight(1f)) {
             Text(
-                play.teamAbbrev,
-                modifier = Modifier.testTag("$tag.club"),
-                style = MaterialTheme.typography.labelMedium,
+                play.clock,
+                modifier = Modifier.fillMaxWidth().testTag("$tag.clock"),
+                style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
             )
             Text(
                 play.text,
-                modifier = Modifier.testTag("$tag.text"),
-                style = MaterialTheme.typography.bodyMedium,
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                        .testTag("$tag.text"),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
@@ -376,33 +517,50 @@ private fun TeamStats(detail: NflGameDetail) {
 
 @Composable
 private fun TeamStatRow(stat: NflTeamStatComparison) {
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
             .padding(top = 10.dp)
             .testTag("nflGame.stat.${stat.name}"),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            stat.away.orEmpty(),
-            modifier = Modifier.width(STAT_WIDTH).testTag("nflGame.stat.${stat.name}.away"),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Bold,
-        )
-        Text(
-            statLabel(stat.name),
-            modifier = Modifier.weight(1f).testTag("nflGame.stat.${stat.name}.label"),
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.labelSmall,
-            color = LocalRouxAccents.current.muted,
-        )
-        Text(
-            stat.home.orEmpty(),
-            modifier = Modifier.width(STAT_WIDTH).testTag("nflGame.stat.${stat.name}.home"),
-            textAlign = TextAlign.End,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Bold,
-        )
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                stat.away.orEmpty(),
+                modifier = Modifier.width(STAT_WIDTH).testTag("nflGame.stat.${stat.name}.away"),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                statLabel(stat.name),
+                modifier = Modifier.weight(1f).testTag("nflGame.stat.${stat.name}.label"),
+                textAlign = TextAlign.Center,
+                style = MaterialTheme.typography.labelSmall,
+                color = LocalRouxAccents.current.muted,
+            )
+            Text(
+                stat.home.orEmpty(),
+                modifier = Modifier.width(STAT_WIDTH).testTag("nflGame.stat.${stat.name}.home"),
+                textAlign = TextAlign.End,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold,
+            )
+        }
+        val awayValue = stat.awayValue
+        val homeValue = stat.homeValue
+        if (awayValue != null && homeValue != null) {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .testTag("nflGame.stat.${stat.name}.bar"),
+            ) {
+                SplitBar(
+                    awayValue = awayValue,
+                    homeValue = homeValue,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
     }
 }
 
@@ -429,19 +587,33 @@ private fun Leaders(
         tag = "nflGame.section.leaders",
     ) {
         val clubs =
-            listOf(detail.away.team.abbrev, detail.home.team.abbrev)
-                .mapNotNull { abbrev -> detail.leaders.firstOrNull { it.teamAbbrev.equals(abbrev, ignoreCase = true) } }
-                .filter { it.categories.isNotEmpty() }
-        clubs.forEachIndexed { index, club ->
+            listOf(detail.away, detail.home)
+                .mapNotNull { side ->
+                    detail.leaders
+                        .firstOrNull { it.teamAbbrev.equals(side.team.abbrev, ignoreCase = true) }
+                        ?.takeIf { it.categories.isNotEmpty() }
+                        ?.let { side to it }
+                }
+        clubs.forEachIndexed { index, (side, club) ->
             if (index > 0) {
                 Spacer(Modifier.height(8.dp))
             }
-            Text(
-                club.teamAbbrev,
-                modifier = Modifier.testTag("nflGame.leaders.${club.teamAbbrev}.club"),
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(LEADERS_CREST).testTag("nflGame.leaders.${club.teamAbbrev}.crest")) {
+                    TeamLogo(
+                        team = side.team,
+                        crestSize = LEADERS_CREST,
+                        imageTag = "nflGame.logo.leaders.${club.teamAbbrev}",
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    TeamNames.cityAndName(side.team).second,
+                    modifier = Modifier.testTag("nflGame.leaders.${club.teamAbbrev}.club"),
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
             club.categories.forEach { category -> LeaderLine(club.teamAbbrev, category, onPlayerClick) }
         }
     }
@@ -522,6 +694,13 @@ private const val REGULATION_QUARTERS = 4
 private const val OVERTIME = 5
 
 private val HERO_CREST = 38.dp
-private val CLOCK_WIDTH = 42.dp
+
+/**
+ * Hockey's grid gives each period 40 dp, which is right for at most five columns. A football scoreline has six once
+ * overtime is included, and at 320 dp that budget leaves no room for the club name; 30 dp keeps both the numbers and
+ * the name on the row without touching the shared grid's own constant.
+ */
+private val QUARTER_COLUMN = 30.dp
 private val STAT_WIDTH = 46.dp
+private val LEADERS_CREST = 24.dp
 private val LEADER_CATEGORY_WIDTH = 96.dp

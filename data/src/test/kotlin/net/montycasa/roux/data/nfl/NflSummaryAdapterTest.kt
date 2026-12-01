@@ -36,6 +36,89 @@ class NflSummaryAdapterTest {
     }
 
     @Test
+    fun quarterScoresAreReadFromTheHeaderForBothClubsInPayloadOrder() {
+        val detail = parse("nfl-game-401872923.json")
+
+        assertEquals(listOf(1, 2, 3, 4, 5), detail.away.quarterScores.map { it.period })
+        assertEquals(listOf(0, 0, 14, 10, 6), detail.away.quarterScores.map { it.points })
+        assertEquals(listOf(7, 0, 14, 3, 7), detail.home.quarterScores.map { it.points })
+    }
+
+    @Test
+    fun aRegulationFinalCarriesFourQuarterScores() {
+        val detail = parse("nfl-game-401873066.json")
+
+        assertEquals(4, detail.away.quarterScores.size)
+        assertEquals(4, detail.home.quarterScores.size)
+        assertEquals(listOf(1, 2, 3, 4), detail.away.quarterScores.map { it.period })
+    }
+
+    @Test
+    fun aMissingQuarterValueIsNullRatherThanZero() {
+        val detail =
+            mutate("nfl-game-401872923.json") { root ->
+                val competition =
+                    root
+                        .getValue("header")
+                        .jsonObject
+                        .getValue("competitions")
+                        .jsonArray
+                        .first()
+                        .jsonObject
+                val competitors =
+                    competition.getValue("competitors").jsonArray.map { competitor ->
+                        val map = competitor.jsonObject
+                        if (map.getValue("homeAway").jsonPrimitive.content != "away") {
+                            JsonObject(map)
+                        } else {
+                            val lines =
+                                map.getValue("linescores").jsonArray.mapIndexed { index, line ->
+                                    if (index != 1) {
+                                        line
+                                    } else {
+                                        JsonObject(line.jsonObject.toMutableMap().apply { remove("displayValue") })
+                                    }
+                                }
+                            JsonObject(map.toMutableMap().apply { put("linescores", JsonArray(lines)) })
+                        }
+                    }
+                val header = root.getValue("header").jsonObject
+                val updatedCompetition = JsonObject(competition.toMutableMap().apply { put("competitors", JsonArray(competitors)) })
+                root["header"] =
+                    JsonObject(header.toMutableMap().apply { put("competitions", JsonArray(listOf(updatedCompetition))) })
+            }
+
+        assertNull("an absent quarter is not a zero", detail.away.quarterScores[1].points)
+        assertEquals("the other quarters still state their points", 14, detail.away.quarterScores[2].points)
+    }
+
+    @Test
+    fun numericStatValuesAreMappedBesideTheVerbatimDisplayStrings() {
+        val detail = parse("nfl-game-401872923.json")
+        val rows = detail.teamStats.associateBy { it.name }
+
+        val firstDowns = rows.getValue("firstDowns")
+        assertEquals("29", firstDowns.away)
+        assertEquals(29.0, firstDowns.awayValue!!, 0.0)
+        assertEquals(26.0, firstDowns.homeValue!!, 0.0)
+
+        // The captured feed states the numbers but writes "-" in `value` for some rows. The string stays printable and
+        // the numeric side stays absent, which is what stops a bar being invented.
+        val yards = rows.getValue("totalYards")
+        assertEquals("469", yards.away)
+        assertEquals("369", yards.home)
+        assertNull(yards.awayValue)
+        assertNull(yards.homeValue)
+        assertNull(rows.getValue("turnovers").awayValue)
+
+        val thirdDown = rows.getValue("thirdDownEff")
+        assertEquals("8-17", thirdDown.away)
+        assertEquals(0.4705882353, thirdDown.awayValue!!, 1e-9)
+        assertEquals("31:35", rows.getValue("possessionTime").away)
+        assertEquals(1895.0, rows.getValue("possessionTime").awayValue!!, 0.0)
+    }
+
+    @Test
     fun anOverallRecordIsReadFromTheTotalRecordEntry() {
         val detail = parse("nfl-game-401872923.json")
 
@@ -206,6 +289,8 @@ class NflSummaryAdapterTest {
                 .single()
                 .plays.size,
         )
+        assertEquals(listOf(0, 3, 7, 0), detail.away.quarterScores.map { it.points })
+        assertEquals(listOf(7, 3, 7, 0), detail.home.quarterScores.map { it.points })
     }
 
     @Test
@@ -219,6 +304,7 @@ class NflSummaryAdapterTest {
         assertNull("a scheduled game states no score", detail.home.score)
         assertNull(detail.away.score)
         assertTrue("there is no scoring before kickoff", detail.scoring.isEmpty())
+        assertTrue("there are no quarter scores before kickoff", detail.away.quarterScores.isEmpty())
         assertTrue("there are no team stats before kickoff", detail.teamStats.isEmpty())
         assertTrue("there are no leaders before kickoff", detail.leaders.isEmpty())
     }
@@ -270,12 +356,24 @@ class NflSummaryAdapterTest {
                 {
                   "homeAway": "home",
                   "score": "17",
-                  "team": {"id": "14", "abbreviation": "LAR", "displayName": "Los Angeles Rams"}
+                  "team": {"id": "14", "abbreviation": "LAR", "displayName": "Los Angeles Rams"},
+                  "linescores": [
+                    {"displayValue": "7"},
+                    {"displayValue": "3"},
+                    {"displayValue": "7"},
+                    {"displayValue": "0"}
+                  ]
                 },
                 {
                   "homeAway": "away",
                   "score": "10",
-                  "team": {"id": "9", "abbreviation": "GB", "displayName": "Green Bay Packers"}
+                  "team": {"id": "9", "abbreviation": "GB", "displayName": "Green Bay Packers"},
+                  "linescores": [
+                    {"displayValue": "0"},
+                    {"displayValue": "3"},
+                    {"displayValue": "7"},
+                    {"displayValue": "0"}
+                  ]
                 }
               ]
             }]

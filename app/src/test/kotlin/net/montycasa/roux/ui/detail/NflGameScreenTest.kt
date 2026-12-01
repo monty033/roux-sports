@@ -12,13 +12,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.NflGameStatus
 import net.montycasa.roux.ui.theme.RouxTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -116,10 +117,10 @@ class NflGameScreenTest {
         rule.onNodeWithTag("nflGame.hero.away.name").assertTextEquals("Commanders")
         val layout = textLayout("nflGame.hero.away.name")
         assertEquals("'$longest' wrapped onto ${layout.lineCount} lines", 1, layout.lineCount)
-        assertFalse(
+        assertTrue(
             "'${layout.layoutInput.text}' is clipped: line=${layout.getLineRight(0)} " +
                 "max=${layout.layoutInput.constraints.maxWidth} size=${layout.size} lines=${layout.lineCount}",
-            layout.didOverflowWidth,
+            layout.getLineRight(0) <= layout.layoutInput.constraints.maxWidth,
         )
         rule.onNodeWithTag("nflGame.hero.away.record").assertIsDisplayed()
         rule.onNodeWithTag("nflGame.hero.away.score").assertIsDisplayed()
@@ -129,6 +130,49 @@ class NflGameScreenTest {
         val layouts = mutableListOf<TextLayoutResult>()
         rule.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
         return layouts.single()
+    }
+
+    @Test
+    fun theHerosRecordSitsBesideTheNameAndTheScoreStaysAtTheTrailingEdge() {
+        show()
+
+        val nameBounds = rule.onNodeWithTag("nflGame.hero.away.name").fetchSemanticsNode().boundsInRoot
+        val recordBounds = rule.onNodeWithTag("nflGame.hero.away.record").fetchSemanticsNode().boundsInRoot
+        val scoreBounds = rule.onNodeWithTag("nflGame.hero.away.score").fetchSemanticsNode().boundsInRoot
+        val clubBounds = rule.onNodeWithTag("nflGame.hero.away.club").fetchSemanticsNode().boundsInRoot
+        val layout = textLayout("nflGame.hero.away.name")
+        val maxGapPx = with(rule.density) { 12.dp.toPx() }
+
+        // The text's own right edge, not the node's: a weighted name expands its box and leaves the record visually
+        // adrift even though the two nodes touch.
+        val gap = recordBounds.left - (nameBounds.left + layout.getLineRight(0))
+        assertTrue("the record must sit beside the name, not at the far edge: gap=$gap px", gap in 0f..maxGapPx)
+        assertEquals("the score must stay at the row's trailing edge", clubBounds.right, scoreBounds.right, 1f)
+    }
+
+    @Test
+    fun aFourQuarterGameDrawsNoOvertimeColumn() {
+        show(detail = NflGameFixtures.regulationDetail())
+
+        listOf("1", "2", "3", "4", "T").forEach { label ->
+            rule.onNodeWithTag("nflGame.quarter.header.$label").assertExists()
+            rule.onNodeWithTag("nflGame.quarter.NO.$label").assertExists()
+            rule.onNodeWithTag("nflGame.quarter.DET.$label").assertExists()
+        }
+        rule.onAllNodesWithTag("nflGame.quarter.header.OT").assertCountEquals(0)
+        rule.onNodeWithTag("nflGame.quarter.NO.T").assertTextEquals("30")
+        rule.onNodeWithTag("nflGame.quarter.DET.T").assertTextEquals("31")
+    }
+
+    @Test
+    fun aFiveQuarterGameDrawsTheOvertimeColumn() {
+        show(detail = NflGameFixtures.overtimeDetail())
+
+        rule.onNodeWithTag("nflGame.quarter.header.OT").assertExists()
+        rule.onNodeWithTag("nflGame.quarter.NO.OT").assertTextEquals("6")
+        rule.onNodeWithTag("nflGame.quarter.DET.OT").assertTextEquals("7")
+        rule.onNodeWithTag("nflGame.quarter.crest.NO").assertExists()
+        rule.onNodeWithTag("nflGame.quarter.crest.DET").assertExists()
     }
 
     @Test
@@ -157,12 +201,40 @@ class NflGameScreenTest {
         }
         rule.onNodeWithTag("nflGame.scoring.quarter.5").assertTextEquals("OT")
         rule.onNodeWithTag("nflGame.scoring.1.0.clock").assertTextEquals("3:39")
-        rule.onNodeWithTag("nflGame.scoring.1.0.club").assertTextEquals("DET")
+        rule.onNodeWithTag("nflGame.scoring.1.0.crest.DET").assertExists()
+        rule.onAllNodesWithTag("nflGame.scoring.1.0.club").assertCountEquals(0)
+        rule.onNodeWithTag("nflGame.scoring.3.1.crest.NO").assertExists()
         rule.onNodeWithTag("nflGame.scoring.1.0.text").assertTextEquals("Jahmyr Gibbs 1 Yd Rush (Jake Bates Kick)")
         rule.onNodeWithTag("nflGame.scoring.1.0.score").assertTextEquals("0–7")
         // Payload order is kept inside the quarter: 11:14 before 4:27.
         rule.onNodeWithTag("nflGame.scoring.3.0.clock").assertTextEquals("11:14")
         rule.onNodeWithTag("nflGame.scoring.3.1.clock").assertTextEquals("4:27")
+    }
+
+    @Test
+    fun everyStatWithBothNumbersDrawsASplitBarAndAMissingNumberDrawsNone() {
+        show()
+
+        rule.onNodeWithTag("nflGame.stat.firstDowns.bar").assertExists()
+        rule.onNodeWithTag("nflGame.stat.thirdDownEff.bar").assertExists()
+        rule.onNodeWithTag("nflGame.stat.possessionTime.bar").assertExists()
+        // The captured feed prints these numbers but states "-" as their numeric value.
+        rule.onAllNodesWithTag("nflGame.stat.totalYards.bar").assertCountEquals(0)
+        rule.onAllNodesWithTag("nflGame.stat.turnovers.bar").assertCountEquals(0)
+    }
+
+    @Test
+    fun aStatMissingOneSidesNumberDrawsNoBar() {
+        val missingHomeValue =
+            NflGameFixtures.finalDetail().copy(
+                teamStats =
+                    NflGameFixtures.finalDetail().teamStats.map { stat ->
+                        if (stat.name == "rushingYards") stat.copy(homeValue = null) else stat
+                    },
+            )
+        show(detail = missingHomeValue)
+
+        rule.onAllNodesWithTag("nflGame.stat.rushingYards.bar").assertCountEquals(0)
     }
 
     @Test
@@ -188,6 +260,9 @@ class NflGameScreenTest {
     fun leadersPrintOneLinePerCategoryWithTheFeedsValue() {
         show()
 
+        rule.onNodeWithTag("nflGame.leaders.DET.club").assertTextEquals("Lions")
+        rule.onNodeWithTag("nflGame.leaders.DET.crest").assertExists()
+        rule.onNodeWithTag("nflGame.leaders.NO.club").assertTextEquals("Saints")
         rule.onNodeWithTag("nflGame.leaders.DET.passingYards.category").assertTextEquals("Passing Yards")
         rule
             .onNodeWithTag("nflGame.leaders.DET.passingYards.line")
@@ -218,6 +293,8 @@ class NflGameScreenTest {
 
         rule.onNodeWithTag("nflGame.status").assertTextEquals("Thu, Nov 19 · 8:15 PM")
         rule.onAllNodesWithTag("nflGame.hero.away.score").assertCountEquals(0)
+        rule.onAllNodesWithTag("nflGame.section.quarter").assertCountEquals(0)
+        rule.onAllNodesWithTag("nflGame.quarter.table").assertCountEquals(0)
         rule.onAllNodesWithTag("nflGame.section.scoring").assertCountEquals(0)
         rule.onAllNodesWithTag("nflGame.section.stats").assertCountEquals(0)
         rule.onAllNodesWithTag("nflGame.section.leaders").assertCountEquals(0)

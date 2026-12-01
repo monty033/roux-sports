@@ -20,6 +20,7 @@ import net.montycasa.roux.domain.model.NflGameDetail
 import net.montycasa.roux.domain.model.NflGameStatus
 import net.montycasa.roux.domain.model.NflLeader
 import net.montycasa.roux.domain.model.NflLeaderCategory
+import net.montycasa.roux.domain.model.NflQuarterScore
 import net.montycasa.roux.domain.model.NflScoringPlay
 import net.montycasa.roux.domain.model.NflScoringQuarter
 import net.montycasa.roux.domain.model.NflTeamLeaders
@@ -35,6 +36,8 @@ import kotlin.time.Instant
  *
  * - `status.type.name` is the state, and `status.type.detail` is the wording the hero prints (`Final`, `Final/OT`).
  * - A competitor's overall record is the `record` entry of type `total`, printed exactly as the feed words it.
+ * - A competitor's `linescores` are that club's quarter points, in payload order. They live on the header, not the
+ *   boxscore, and a fifth entry is overtime.
  * - A scoring play's `period` is an object, so the quarter comes from `period.number`, never from the status. On a
  *   finished game the status carries no period or clock at all.
  * - Team statistics are selected by `name` and printed from `displayValue` untouched: third-down efficiency is a ratio
@@ -151,7 +154,20 @@ internal object NflSummaryAdapter {
             team = toTeamRef(),
             score = if (status is NflGameStatus.Scheduled) null else score?.trim()?.toIntOrNull(),
             record = overallRecord(),
+            quarterScores = quarterScores(),
         )
+
+    /**
+     * The club's quarter points in the order the header states them. The entry's period is its position (the payload
+     * omits the number), and a missing `displayValue` is an absent period, not zero.
+     */
+    private fun NflCompetitorDto.quarterScores(): List<NflQuarterScore> =
+        linescores.orEmpty().mapIndexed { index, line ->
+            NflQuarterScore(
+                period = index + 1,
+                points = line.displayValue?.trim()?.toIntOrNull(),
+            )
+        }
 
     /**
      * The club's overall record, from the `total` entry in the competitor's record array. A missing array, a missing
@@ -235,18 +251,30 @@ internal object NflSummaryAdapter {
             if (away == null && home == null) {
                 null
             } else {
-                NflTeamStatComparison(name = name, away = away, home = home)
+                NflTeamStatComparison(
+                    name = name,
+                    away = away?.display,
+                    home = home?.display,
+                    awayValue = away?.numeric,
+                    homeValue = home?.numeric,
+                )
             }
         }
     }
 
-    private fun NflBoxscoreTeamDto.statisticsByName(): Map<String, String> =
+    /** One statistic's printed string and the numeric form its bar is drawn from. */
+    private data class StatValue(
+        val display: String,
+        val numeric: Double?,
+    )
+
+    private fun NflBoxscoreTeamDto.statisticsByName(): Map<String, StatValue> =
         statistics
             .orEmpty()
             .mapNotNull { stat ->
                 val name = stat.name?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                val value = stat.displayValue() ?: return@mapNotNull null
-                name to value
+                val display = stat.displayValue() ?: return@mapNotNull null
+                name to StatValue(display = display, numeric = stat.value)
             }.toMap()
 
     /** The feed's string as sent. Whitespace-only is absence, not a value. */

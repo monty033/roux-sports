@@ -65,14 +65,16 @@ data class NflBoxscoreTeamDto(
 )
 
 /**
- * One team statistic. `value` is deliberately not modelled: the feed mixes numbers and `"-"` in that field, and this
- * page prints `displayValue` rather than deriving anything from the numeric form.
+ * One team statistic. `displayValue` is what the page prints; `value` is the numeric form the comparison bar is drawn
+ * from. The feed mixes numbers and `"-"` in `value`, so the serializer turns anything non-numeric into null.
  */
 @Serializable
 data class NflBoxscoreStatDto(
     val name: String? = null,
     val displayValue: String? = null,
     val label: String? = null,
+    @Serializable(with = NflOptionalDoubleSerializer::class)
+    val value: Double? = null,
 )
 
 @Serializable

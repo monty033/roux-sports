@@ -105,6 +105,10 @@ in `titleSmall` bold.
   Never fill a gap from another league's table (the bug that printed "Red Wings" on a football page).
 - **Absence is stated, not invented.** A missing score, status, jersey number or venue prints nothing rather than a
   zero or a dash. A stated `0` is real and is printed.
+- **A game page is a stack of sections, never one wall of numbers.** Each section is its own card with a heading:
+  the quarter/period grid (crest, club, one column per period, `T`), then the scoring timeline led by the scoring club's
+  crest, then the comparison rows, then leaders and info. A comparison row is a number pair with a bar; a bar is drawn
+  only when both sides state a number, never zero-filled to fake one.
 - **A scoreboard names its clubs; a table may code them.** The hero row of a game page prints the club's place over its
   name ("BUFFALO" over "Bills"), never its three-letter code, and never a truncated name. A code belongs in a column
   heading or a dense row where a reader is comparing numbers, not where the page introduces the two clubs.
