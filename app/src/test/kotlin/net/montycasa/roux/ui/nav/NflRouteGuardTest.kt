@@ -94,7 +94,8 @@ class NflRouteGuardTest {
 
         rule.waitUntil(timeoutMillis = 10_000) { nodes("nflGame.hero").isNotEmpty() }
         assertTrue("the hockey game page must not answer for a football game", nodes("detail.hero").isEmpty())
-        assertTrue("the hockey tab strip must not answer either", nodes("detail.tab.strip").isEmpty())
+        // The strip is shared by both pages now, so the proof that hockey's page did not answer is its own pager.
+        assertTrue("the hockey pager must not answer either", nodes("detail.pager").isEmpty())
         assertTrue("the placeholder must not answer either", nodes("league.notReady.back").isEmpty())
     }
 

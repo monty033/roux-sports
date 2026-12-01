@@ -55,6 +55,29 @@ data class NflScoringClockDto(
 @Serializable
 data class NflBoxscoreDto(
     val teams: List<NflBoxscoreTeamDto>? = null,
+    val players: List<NflBoxscorePlayerTeamDto>? = null,
+)
+
+/** One club's player-stat block in the boxscore, in the feed's category order. */
+@Serializable
+data class NflBoxscorePlayerTeamDto(
+    val team: NflTeamDto? = null,
+    val statistics: List<NflPlayerStatisticsDto>? = null,
+)
+
+/** One player-stat category: its feed name, its column headings, and its athlete lines. */
+@Serializable
+data class NflPlayerStatisticsDto(
+    val name: String? = null,
+    val labels: List<String>? = null,
+    val athletes: List<NflBoxscoreAthleteDto>? = null,
+)
+
+/** One athlete line in a player-stat category. `stats` is positional against the category's labels. */
+@Serializable
+data class NflBoxscoreAthleteDto(
+    val athlete: NflLeaderAthleteDto? = null,
+    val stats: List<String>? = null,
 )
 
 @Serializable
@@ -65,14 +88,16 @@ data class NflBoxscoreTeamDto(
 )
 
 /**
- * One team statistic. `value` is deliberately not modelled: the feed mixes numbers and `"-"` in that field, and this
- * page prints `displayValue` rather than deriving anything from the numeric form.
+ * One team statistic. `displayValue` is what the page prints; `value` is the numeric form the comparison bar is drawn
+ * from. The feed mixes numbers and `"-"` in `value`, so the serializer turns anything non-numeric into null.
  */
 @Serializable
 data class NflBoxscoreStatDto(
     val name: String? = null,
     val displayValue: String? = null,
     val label: String? = null,
+    @Serializable(with = NflOptionalDoubleSerializer::class)
+    val value: Double? = null,
 )
 
 @Serializable

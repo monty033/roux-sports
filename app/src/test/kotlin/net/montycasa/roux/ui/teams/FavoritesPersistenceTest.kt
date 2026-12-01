@@ -31,6 +31,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
@@ -82,6 +83,19 @@ class FavoritesPersistenceTest {
         launchShell()
         openTeams()
         pickTor()
+        // The app now reopens the last screen, so leave it on Scores deliberately: this test is about the pick
+        // surviving the restart and filtering the scores list, not about which tab the resume feature lands on.
+        barItem("Scores").performClick()
+        // The restart is a process restart, so wait for the tab's own save rather than assuming the click and the
+        // preference write land in the same frame.
+        rule.waitUntil(timeoutMillis = 10_000) {
+            runBlocking {
+                app.container.preferences
+                    .observeAppLocation()
+                    .first()
+                    ?.tab == "scores"
+            }
+        }
         restart()
 
         val torGames =

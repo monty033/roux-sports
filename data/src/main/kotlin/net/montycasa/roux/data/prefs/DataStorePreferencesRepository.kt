@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import net.montycasa.roux.domain.model.AccentColor
+import net.montycasa.roux.domain.model.AppLocation
 import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.ThemeMode
@@ -129,6 +130,33 @@ class DataStorePreferencesRepository(
             preferences[VERSION] = PREFERENCES_VERSION
             // A string preserves sequence; a DataStore string set would discard the user's order.
             preferences[LEAGUE_ORDER] = LeagueOrder.reconcile(order).joinToString(",")
+        }
+    }
+
+    /**
+     * A complete location, or null when any required part is missing or names a tab this build cannot open.
+     *
+     * The route is optional. An empty string is the absence of a route, not a route named "".
+     */
+    private fun appLocation(preferences: Preferences?): AppLocation? {
+        val league = preferences?.get(LOCATION_LEAGUE)?.takeIf { it.isNotBlank() } ?: return null
+        val tab = preferences[LOCATION_TAB]?.takeIf { it in AppLocation.tabs } ?: return null
+        val route = preferences[LOCATION_ROUTE]?.takeIf { it.isNotBlank() }
+        return AppLocation(leagueId = league, tab = tab, route = route)
+    }
+
+    override fun observeAppLocation(): Flow<AppLocation?> = readablePreferencesFlow().map { appLocation(it) }
+
+    override suspend fun saveAppLocation(location: AppLocation) {
+        requireWritable()
+        val route = location.route?.takeIf { it.isNotBlank() }
+        store.edit { preferences ->
+            preferences[VERSION] = PREFERENCES_VERSION
+            preferences[LOCATION_LEAGUE] = location.leagueId
+            preferences[LOCATION_TAB] = location.tab
+            // Removing the key is what makes a saved null route clear a previous one: leaving an older key behind
+            // would reopen the detail page the reader has deliberately backed out of.
+            if (route == null) preferences.remove(LOCATION_ROUTE) else preferences[LOCATION_ROUTE] = route
         }
     }
 
@@ -602,6 +630,9 @@ class DataStorePreferencesRepository(
         val ACCENT_COLOR = stringPreferencesKey("accent_color")
         val LEAGUE_ORDER = stringPreferencesKey("league_order")
         val FAVOURITES_ONLY = booleanPreferencesKey("favourites_only")
+        val LOCATION_LEAGUE = stringPreferencesKey("location_league")
+        val LOCATION_TAB = stringPreferencesKey("location_tab")
+        val LOCATION_ROUTE = stringPreferencesKey("location_route")
     }
 }
 

@@ -9,6 +9,9 @@ import net.montycasa.roux.domain.model.NflGameDetail
 import net.montycasa.roux.domain.model.NflGameStatus
 import net.montycasa.roux.domain.model.NflLeader
 import net.montycasa.roux.domain.model.NflLeaderCategory
+import net.montycasa.roux.domain.model.NflPlayerLine
+import net.montycasa.roux.domain.model.NflPlayerTable
+import net.montycasa.roux.domain.model.NflQuarterScore
 import net.montycasa.roux.domain.model.NflScoringPlay
 import net.montycasa.roux.domain.model.NflScoringQuarter
 import net.montycasa.roux.domain.model.NflTeamLeaders
@@ -33,8 +36,8 @@ internal object NflGameFixtures {
             id = GameId(League.NFL, "401872923"),
             date = "2026-09-13",
             state = GameState.Final,
-            away = TeamRef(awayKey, name = "New Orleans Saints"),
-            home = TeamRef(homeKey, name = "Detroit Lions"),
+            away = TeamRef(awayKey, name = "New Orleans Saints", shortName = "Saints"),
+            home = TeamRef(homeKey, name = "Detroit Lions", shortName = "Lions"),
             awayScore = 30,
             homeScore = 31,
             startTimeUtc = Instant.parse("2026-09-13T17:00:00Z"),
@@ -44,8 +47,8 @@ internal object NflGameFixtures {
         finalGame().copy(
             id = GameId(League.NFL, "crafted-live"),
             state = GameState.Live(),
-            away = TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers"),
-            home = TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams"),
+            away = TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers", shortName = "Packers"),
+            home = TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams", shortName = "Rams"),
             awayScore = 10,
             homeScore = 17,
             startTimeUtc = Instant.parse("2026-11-20T01:15:00Z"),
@@ -55,8 +58,8 @@ internal object NflGameFixtures {
         finalGame().copy(
             id = GameId(League.NFL, "crafted-scheduled"),
             state = GameState.Scheduled,
-            away = TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers"),
-            home = TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams"),
+            away = TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers", shortName = "Packers"),
+            home = TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams", shortName = "Rams"),
             awayScore = null,
             homeScore = null,
             startTimeUtc = Instant.parse("2026-11-20T01:15:00Z"),
@@ -65,8 +68,22 @@ internal object NflGameFixtures {
     fun finalDetail(): NflGameDetail =
         NflGameDetail(
             status = NflGameStatus.Final("Final/OT"),
-            away = NflGameClub(TeamRef(awayKey, name = "New Orleans Saints"), score = 30, record = "0-1"),
-            home = NflGameClub(TeamRef(homeKey, name = "Detroit Lions"), score = 31, record = "1-0"),
+            away =
+                NflGameClub(
+                    TeamRef(awayKey, name = "New Orleans Saints", shortName = "Saints"),
+                    score = 30,
+                    record = "0-1",
+                    quarterScores = quarters(0, 0, 14, 10, 6),
+                    playerTables = awayPlayerTables(),
+                ),
+            home =
+                NflGameClub(
+                    TeamRef(homeKey, name = "Detroit Lions", shortName = "Lions"),
+                    score = 31,
+                    record = "1-0",
+                    quarterScores = quarters(7, 0, 14, 3, 7),
+                    playerTables = homePlayerTables(),
+                ),
             scoring = scoring(),
             teamStats = teamStats(),
             leaders = leaders(),
@@ -76,8 +93,18 @@ internal object NflGameFixtures {
     fun craftedLiveDetail(): NflGameDetail =
         NflGameDetail(
             status = NflGameStatus.Live("14:12 - 3rd Quarter", period = 3, clock = "14:12"),
-            away = NflGameClub(TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers"), score = 10),
-            home = NflGameClub(TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams"), score = 17),
+            away =
+                NflGameClub(
+                    TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers", shortName = "Packers"),
+                    score = 10,
+                    quarterScores = quarters(0, 3, 7, 0),
+                ),
+            home =
+                NflGameClub(
+                    TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams", shortName = "Rams"),
+                    score = 17,
+                    quarterScores = quarters(7, 3, 7, 0),
+                ),
             scoring =
                 listOf(
                     NflScoringQuarter(
@@ -97,12 +124,113 @@ internal object NflGameFixtures {
                 ),
         )
 
+    /** A four-quarter final, for the column rules that only apply without overtime. */
+    fun regulationDetail(): NflGameDetail =
+        finalDetail().let { detail ->
+            detail.copy(
+                status = NflGameStatus.Final("Final"),
+                away = detail.away.copy(quarterScores = quarters(0, 10, 14, 6)),
+                home = detail.home.copy(quarterScores = quarters(7, 10, 7, 7)),
+                scoring = detail.scoring.filter { it.number <= 4 },
+            )
+        }
+
+    /** The captured five-quarter final: the overtime column only exists because this game has one. */
+    fun overtimeDetail(): NflGameDetail = finalDetail()
+
+    private fun quarters(vararg points: Int): List<NflQuarterScore> =
+        points.mapIndexed { index, value -> NflQuarterScore(period = index + 1, points = value) }
+
+    /**
+     * A representative slice of the captured player tables: passing is the eight-column table that must slide, fumbles
+     * is the three-column table that must fit, and rushing sits between them.
+     */
+    private fun awayPlayerTables(): List<NflPlayerTable> =
+        listOf(
+            NflPlayerTable(
+                category = "passing",
+                labels = listOf("C/ATT", "YDS", "AVG", "TD", "INT", "SACKS", "QBR", "RTG"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "4360689",
+                            athleteName = "Tyler Shough",
+                            values = listOf("35/56", "410", "7.3", "3", "2", "5-32", "47.6", "87.6"),
+                        ),
+                    ),
+            ),
+            NflPlayerTable(
+                category = "rushing",
+                labels = listOf("CAR", "YDS", "AVG", "TD", "LONG"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "4241457",
+                            athleteName = "Travis Etienne Jr.",
+                            values = listOf("9", "46", "5.1", "0", "14"),
+                        ),
+                    ),
+            ),
+            NflPlayerTable(
+                category = "fumbles",
+                labels = listOf("FUM", "LOST", "REC"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "4360689",
+                            athleteName = "Tyler Shough",
+                            values = listOf("0", "0", "0"),
+                        ),
+                    ),
+            ),
+        )
+
+    private fun homePlayerTables(): List<NflPlayerTable> =
+        listOf(
+            NflPlayerTable(
+                category = "passing",
+                labels = listOf("C/ATT", "YDS", "AVG", "TD", "INT", "SACKS", "QBR", "RTG"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "3046779",
+                            athleteName = "Jared Goff",
+                            values = listOf("26/39", "206", "5.3", "2", "0", "1-2", "52.8", "96.7"),
+                        ),
+                    ),
+            ),
+            NflPlayerTable(
+                category = "rushing",
+                labels = listOf("CAR", "YDS", "AVG", "TD", "LONG"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "4429795",
+                            athleteName = "Jahmyr Gibbs",
+                            values = listOf("29", "156", "5.4", "2", "45"),
+                        ),
+                    ),
+            ),
+            NflPlayerTable(
+                category = "fumbles",
+                labels = listOf("FUM", "LOST", "REC"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "3046779",
+                            athleteName = "Jared Goff",
+                            values = listOf("0", "0", "0"),
+                        ),
+                    ),
+            ),
+        )
+
     /** Crafted scheduled state, mirroring the adapter's synthetic pre-kickoff payload. */
     fun craftedScheduledDetail(): NflGameDetail =
         NflGameDetail(
             status = NflGameStatus.Scheduled("Thu, November 19th at 8:15 PM EST", startTimeUtc = Instant.parse("2026-11-20T01:15:00Z")),
-            away = NflGameClub(TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers")),
-            home = NflGameClub(TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams")),
+            away = NflGameClub(TeamRef(TeamKey(League.NFL, "GB"), name = "Green Bay Packers", shortName = "Packers")),
+            home = NflGameClub(TeamRef(TeamKey(League.NFL, "LAR"), name = "Los Angeles Rams", shortName = "Rams")),
         )
 
     private fun scoring(): List<NflScoringQuarter> =
@@ -173,15 +301,32 @@ internal object NflGameFixtures {
             ),
         )
 
+    /**
+     * The captured 25 November comparison. `totalYards` and `turnovers` print their display strings but the feed writes
+     * `"-"` in their numeric `value`, so they keep no bar. Those two rows are the fixtures' proof that a missing number
+     * is an absent bar, not a zero one.
+     */
     private fun teamStats(): List<NflTeamStatComparison> =
         listOf(
-            NflTeamStatComparison("firstDowns", away = "29", home = "26"),
-            NflTeamStatComparison("totalYards", away = "469", home = "369"),
-            NflTeamStatComparison("netPassingYards", away = "378", home = "204"),
-            NflTeamStatComparison("rushingYards", away = "91", home = "165"),
-            NflTeamStatComparison("turnovers", away = "3", home = "1"),
-            NflTeamStatComparison("thirdDownEff", away = "8-17", home = "5-13"),
-            NflTeamStatComparison("possessionTime", away = "31:35", home = "36:51"),
+            NflTeamStatComparison("firstDowns", away = "29", home = "26", awayValue = 29.0, homeValue = 26.0),
+            NflTeamStatComparison("totalYards", away = "469", home = "369", awayValue = 469.0, homeValue = 369.0),
+            NflTeamStatComparison("netPassingYards", away = "378", home = "204", awayValue = 378.0, homeValue = 204.0),
+            NflTeamStatComparison("rushingYards", away = "91", home = "165", awayValue = 91.0, homeValue = 165.0),
+            NflTeamStatComparison("turnovers", away = "3", home = "1", awayValue = 3.0, homeValue = 1.0),
+            NflTeamStatComparison(
+                "thirdDownEff",
+                away = "8-17",
+                home = "5-13",
+                awayValue = 0.4705882353,
+                homeValue = 0.3846153846,
+            ),
+            NflTeamStatComparison(
+                "possessionTime",
+                away = "31:35",
+                home = "36:51",
+                awayValue = 1895.0,
+                homeValue = 2211.0,
+            ),
         )
 
     private fun leaders(): List<NflTeamLeaders> =

@@ -88,6 +88,11 @@ data class NflCompetitorDto(
      * the scoreboard's competitor may omit it. The overall row is the line the game hero prints.
      */
     val record: List<NflRecordDto>? = null,
+    /**
+     * This club's points per quarter. The summary carries them on the header competitor, not in the boxscore; a
+     * regulation game has four entries, and a fifth is overtime.
+     */
+    val linescores: List<NflLinescoreDto>? = null,
 )
 
 /** One record line. [displayValue] and [summary] are the same text in the captures, e.g. `4-6`. */

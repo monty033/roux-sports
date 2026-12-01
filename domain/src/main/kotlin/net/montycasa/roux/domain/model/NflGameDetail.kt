@@ -7,8 +7,8 @@ import kotlin.time.Instant
  *
  * Unlike hockey's page there is one endpoint, so this is one value rather than a [Loadable] per section. What the page
  * shows is only what the payload states: the hero carries each club's overall record when the feed sends one, the
- * quarter list comes from the scoring plays rather than the status, and every team statistic is the feed's own display
- * string.
+ * quarter scores come from the header's line scores, and every team statistic is the feed's own display string beside
+ * the numeric value its bar is drawn from.
  */
 data class NflGameDetail(
     val status: NflGameStatus,
@@ -32,6 +32,30 @@ data class NflGameClub(
     val team: TeamRef,
     val score: Int? = null,
     val record: String? = null,
+    /** The header's line scores for this club, in payload order. Empty before kickoff. */
+    val quarterScores: List<NflQuarterScore> = emptyList(),
+    /** The boxscore's player tables for this club, in the feed's category order. */
+    val playerTables: List<NflPlayerTable> = emptyList(),
+)
+
+/** One club's points in one quarter, as the feed states them. `period` 5+ is overtime. */
+data class NflQuarterScore(
+    val period: Int,
+    val points: Int? = null,
+)
+
+/** One club's player-stat table: the feed's column headings and one line per athlete, in payload order. */
+data class NflPlayerTable(
+    val category: String,
+    val labels: List<String>,
+    val rows: List<NflPlayerLine> = emptyList(),
+)
+
+/** One athlete's line. [values] is positional against the table's labels and prints whatever the feed states. */
+data class NflPlayerLine(
+    val athleteId: String? = null,
+    val athleteName: String,
+    val values: List<String> = emptyList(),
 )
 
 /**
@@ -93,11 +117,16 @@ data class NflScoringPlay(
  * [name] is the feed's statistic name, which is what selects the row. [away] and [home] are the feed's `displayValue`
  * strings exactly as sent - `"8-17"` stays a ratio and `"31:35"` stays a clock - and a side the feed did not state is
  * null so the screen can leave it blank rather than print a zero.
+ *
+ * [awayValue] and [homeValue] are the feed's numeric `value` for the same row, used only to draw the comparison bar.
+ * A side whose numeric value is absent is null, never zero: a bar at zero would state a comparison the feed did not.
  */
 data class NflTeamStatComparison(
     val name: String,
     val away: String? = null,
     val home: String? = null,
+    val awayValue: Double? = null,
+    val homeValue: Double? = null,
 )
 
 /** One club's leaders, in the order the feed lists its categories. */

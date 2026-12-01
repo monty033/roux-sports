@@ -70,6 +70,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import androidx.core.net.toUri
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -88,11 +89,15 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.work.WorkManager
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import net.montycasa.roux.AppContainer
 import net.montycasa.roux.R
 import net.montycasa.roux.RouxApp
 import net.montycasa.roux.domain.model.AccentColor
+import net.montycasa.roux.domain.model.AppLocation
 import net.montycasa.roux.domain.model.ClubGame
 import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.GameId
@@ -158,6 +163,18 @@ enum class TopLevelDestination(
 }
 
 /**
+ * The pages the pager offers for the drawer's current filter.
+ *
+ * My Teams spans leagues, so it has no Standings table and no third page; every real league has all three.
+ */
+private fun destinationsFor(selectedLeagueId: String): List<TopLevelDestination> =
+    if (selectedLeagueId == MY_TEAMS_LEAGUE) {
+        listOf(TopLevelDestination.Scores, TopLevelDestination.Teams)
+    } else {
+        TopLevelDestination.entries.toList()
+    }
+
+/**
  * The shell: a bottom bar with the three destinations and a host for whatever each one shows.
  *
  * Insets belong to [Scaffold] here, which is why the activity stopped padding its own content in S0.8 -
@@ -195,14 +212,19 @@ fun RouxNavHost(
     // mid-gesture, and a drag in progress is then cancelled before it can move a page.
     val pages =
         remember(starMode) {
-            if (starMode) {
-                listOf(TopLevelDestination.Scores, TopLevelDestination.Teams)
-            } else {
-                TopLevelDestination.entries.toList()
-            }
+            destinationsFor(drawerUi.selectedLeagueId)
         }
     // The destinations are pages of one surface, so a horizontal swipe moves between them the way the bar does.
     val pagerState = key(starMode) { rememberPagerState(initialPage = 0) { pages.size } }
+    // Restoration is a one-shot startup step. The stored location is applied before this switch closes, so no
+    // snapshot written during restore can overwrite the record it is reading.
+    var restoring by remember { mutableStateOf(true) }
+    var restoreTab by remember { mutableStateOf<TopLevelDestination?>(null) }
+    var restoreRoute by remember { mutableStateOf<String?>(null) }
+    // Latched, not read fresh: a tap that has already been acted on clears requestedGame, and the restore must still
+    // know that the notification won this launch rather than replaying the stored page afterwards.
+    var notificationSeen by remember { mutableStateOf(requestedGame != null) }
+    LaunchedEffect(requestedGame) { if (requestedGame != null) notificationSeen = true }
     // A page that no longer exists cannot stay selected: entering My Teams from Standings lands on Scores.
     LaunchedEffect(pages.size) {
         if (pagerState.currentPage > pages.lastIndex) pagerState.animateScrollToPage(0)
@@ -216,6 +238,81 @@ fun RouxNavHost(
             // Freeze the last Scores state while another tab owns the active collection.
             remember(scores, currentRoute) { scores.uiState.value }
         }
+    // The stored location is read once, before anything is written back. A tap that arrived with the launch wins:
+    // the request is already a place to open, and replaying the stored page afterwards would put the reader
+    // somewhere the notification did not ask for.
+    LaunchedEffect(Unit) {
+        val stored = container.preferences.observeAppLocation().first()
+        if (stored == null || notificationSeen) {
+            restoring = false
+            return@LaunchedEffect
+        }
+
+        val league = League.entries.firstOrNull { it.id == stored.leagueId }
+        if (league != null) scores.selectLeague(league.id)
+        // Choosing a league turns the favourites filter off, and that changes which pages exist: Standings is not
+        // on the bar in My Teams. Wait for that decision to reach the drawer before deciding whether the stored tab
+        // is even on offer, so a league-qualified Standings tab is not mistaken for an impossible one.
+        val drawer =
+            if (league != null) {
+                withTimeoutOrNull(RESTORE_SETTLE_MS) {
+                    scores.drawerState.first { it.selectedLeagueId != MY_TEAMS_LEAGUE }
+                } ?: scores.drawerState.value
+            } else {
+                scores.drawerState.value
+            }
+        val requestedTab =
+            TopLevelDestination.entries.firstOrNull { it.route == stored.tab } ?: TopLevelDestination.Scores
+        restoreTab = requestedTab.takeIf { it in destinationsFor(drawer.selectedLeagueId) } ?: TopLevelDestination.Scores
+        // A detail route is only reopened when it names one of this build's own destinations. The stored string is
+        // never handed to navigate() unchecked.
+        restoreRoute = stored.route?.let(::knownDetailRoute)
+    }
+
+    // The pager that owns the restored tab may be recreated when the league changes its page set, so placement waits
+    // for the page to exist rather than scrolling a pager that is about to be replaced.
+    LaunchedEffect(restoring, restoreTab, restoreRoute, pages, pagerState) {
+        if (!restoring) return@LaunchedEffect
+        val tab = restoreTab ?: return@LaunchedEffect
+        val index = pages.indexOf(tab)
+        if (index < 0) return@LaunchedEffect
+        pagerState.scrollToPage(index)
+        restoreRoute?.let { route -> navController.navigate(route) { launchSingleTop = true } }
+        restoreTab = null
+        restoreRoute = null
+        restoring = false
+    }
+
+    // A tab this build ends up not offering falls back to Scores rather than leaving the restore, and therefore every
+    // future save, waiting forever.
+    LaunchedEffect(restoring, restoreTab, pagerState) {
+        if (!restoring || restoreTab == null) return@LaunchedEffect
+        delay(RESTORE_PLACEMENT_TIMEOUT_MS)
+        if (!restoring || restoreTab == null) return@LaunchedEffect
+        pagerState.scrollToPage(0)
+        restoreRoute?.let { route -> navController.navigate(route) { launchSingleTop = true } }
+        restoreTab = null
+        restoreRoute = null
+        restoring = false
+    }
+
+    // After the restore, the tab, the detail route and the league are one location: a change to any of them is the
+    // new truth. Backing out of a detail page writes the tab with no route, so the next launch cannot reopen a page
+    // the reader deliberately left.
+    val settledPage = pagerState.settledPage
+    val persistedTab = pages.getOrNull(settledPage)?.route ?: TopLevelDestination.Scores.route
+    val persistedRoute = remember(backStackEntry) { detailRouteOf(backStackEntry) }
+    LaunchedEffect(restoring, persistedTab, persistedRoute, drawerUi.selectedLeagueId) {
+        if (restoring) return@LaunchedEffect
+        container.preferences.saveAppLocation(
+            AppLocation(
+                leagueId = drawerUi.selectedLeagueId,
+                tab = persistedTab,
+                route = persistedRoute,
+            ),
+        )
+    }
+
     // The sheet's position is the state: a surface that follows a finger cannot be a boolean.
     val sheetState = remember { LeaguesSheetState() }
     val settle = rememberLeaguesSheetSettler(sheetState)
@@ -883,6 +980,61 @@ internal fun leagueFromRouteArg(raw: String?): League? =
     if (raw.isNullOrBlank()) League.NHL else League.entries.firstOrNull { it.id == raw }
 
 /**
+ * The concrete detail route to reopen when [route] names one of this build's destinations, or null.
+ *
+ * A stored string is input from a file, not a command: only the exact shapes this build navigates to are accepted,
+ * and an unrecognised value is ignored rather than passed to [NavHostController.navigate]. The identity arguments are
+ * required, so a truncated record cannot open a page that names no club, game or player.
+ */
+internal fun knownDetailRoute(route: String): String? {
+    val uri = route.toUri()
+    val segments = uri.pathSegments
+    if (segments.size != 2) return null
+    val identity = segments[1].takeIf { it.isNotBlank() } ?: return null
+    return when (segments[0]) {
+        // Rebuilt from the parsed parts, not returned verbatim: the stored string has been checked, but the route
+        // that reaches the host is one this build constructed.
+        "team" -> {
+            val league = leagueFromRouteArg(uri.getQueryParameter("league")) ?: return null
+            teamRoute(TeamKey(league, identity))
+        }
+
+        "player" -> {
+            identity.toLongOrNull()?.takeIf { it > 0 }?.let(::playerRoute)
+        }
+
+        "nfl-player" -> {
+            nflPlayerRoute(NflPlayerId(identity))
+        }
+
+        "detail" -> {
+            if (uri.getQueryParameter("away").isNullOrBlank()) return null
+            if (uri.getQueryParameter("home").isNullOrBlank()) return null
+            if (leagueFromRouteArg(uri.getQueryParameter("league")) == null) return null
+            // The host's own arguments are already in the accepted shape; rebuilding them here would mean copying
+            // every optional field, so the validated route is used as-is.
+            route
+        }
+
+        else -> {
+            null
+        }
+    }
+}
+
+/** The reopenable detail route on [entry], or null for the tabs, Settings, or a dead-end route. */
+internal fun detailRouteOf(entry: NavBackStackEntry?): String? {
+    entry ?: return null
+    return when (entry.destination.route) {
+        TEAM_ROUTE -> teamKeyFromRoute(entry)?.let(::teamRoute)
+        DETAIL_ROUTE -> gameFromRoute(entry)?.let(::detailRoute)
+        PLAYER_ROUTE -> playerIdFromRoute(entry)?.let(::playerRoute)
+        NFL_PLAYER_ROUTE -> nflPlayerIdFromRoute(entry)?.let(::nflPlayerRoute)
+        else -> null
+    }
+}
+
+/**
  * Whether a league's shared club and game pages exist yet. Only NHL does: those pages call NHL endpoints.
  *
  * Football is routed before this guard - its own club page and its own game page - so this remains the fallback for a
@@ -1026,6 +1178,12 @@ internal fun PlayerGame.toGame(): Game? {
 }
 
 private const val MISSING_SCORE = "-1"
+
+/** How long a restored league may take to settle the bar's page set before the stored tab is reconsidered. */
+private const val RESTORE_SETTLE_MS = 2_000L
+
+/** How long a restored tab may be absent from the bar before the app lands on Scores instead of waiting forever. */
+private const val RESTORE_PLACEMENT_TIMEOUT_MS = 2_000L
 
 private fun encodeState(state: GameState): String =
     when (state) {

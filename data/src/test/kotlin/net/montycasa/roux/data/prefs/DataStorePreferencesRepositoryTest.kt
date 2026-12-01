@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import net.montycasa.roux.domain.model.AccentColor
+import net.montycasa.roux.domain.model.AppLocation
 import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.ThemeMode
@@ -198,6 +199,9 @@ class DataStorePreferencesRepositoryTest {
         favouritesOnly: Boolean? = null,
         leagueOrder: String? = null,
         accentColor: String? = null,
+        locationLeague: String? = null,
+        locationTab: String? = null,
+        locationRoute: String? = null,
     ) {
         val scope = newScope()
         try {
@@ -205,6 +209,9 @@ class DataStorePreferencesRepositoryTest {
                 .edit { preferences ->
                     leagueOrder?.let { preferences[stringPreferencesKey("league_order")] = it }
                     accentColor?.let { preferences[stringPreferencesKey("accent_color")] = it }
+                    locationLeague?.let { preferences[stringPreferencesKey("location_league")] = it }
+                    locationTab?.let { preferences[stringPreferencesKey("location_tab")] = it }
+                    locationRoute?.let { preferences[stringPreferencesKey("location_route")] = it }
                     version?.let { preferences[intPreferencesKey("prefs_version")] = it }
                     favourites?.let { preferences[stringSetPreferencesKey("favourites_abbreviations")] = it }
                     favouritesOnly?.let { preferences[booleanPreferencesKey("favourites_only")] = it }
@@ -295,6 +302,75 @@ class DataStorePreferencesRepositoryTest {
             assertEquals("nfl,unknown,nfl", stored[stringPreferencesKey("league_order")])
             assertNull(stored[intPreferencesKey("prefs_version")])
             closeScope(raw)
+        }
+
+    @Test
+    fun appLocationRoundTripsLeagueTabAndRouteAndSurvivesReopen() =
+        runTest {
+            val directory = newDirectory()
+            val stored = AppLocation(leagueId = "nfl", tab = "teams", route = "team/PHI?league=nfl")
+            val first = newScope()
+            DataStorePreferencesRepository(directory, first).saveAppLocation(stored)
+            closeScope(first)
+
+            val second = newScope()
+            try {
+                assertEquals(stored, openWhenReleased(directory, second).observeAppLocation().first())
+            } finally {
+                closeScope(second)
+            }
+        }
+
+    @Test
+    fun anAppLocationMissingItsLeagueOrTabReadsAsNull() =
+        runTest {
+            val missingLeague = newDirectory()
+            writeRawLedgerEntry(missingLeague, "unused", locationTab = "scores")
+            val missingTab = newDirectory()
+            writeRawLedgerEntry(missingTab, "unused", locationLeague = "nhl")
+
+            for (directory in listOf(missingLeague, missingTab)) {
+                val scope = newScope()
+                try {
+                    assertNull(openWhenReleased(directory, scope).observeAppLocation().first())
+                } finally {
+                    closeScope(scope)
+                }
+            }
+        }
+
+    @Test
+    fun anAppLocationNamingAnUnknownTabReadsAsNull() =
+        runTest {
+            val directory = newDirectory()
+            writeRawLedgerEntry(directory, "unused", locationLeague = "nhl", locationTab = "settings")
+            val scope = newScope()
+            try {
+                assertNull(openWhenReleased(directory, scope).observeAppLocation().first())
+            } finally {
+                closeScope(scope)
+            }
+        }
+
+    @Test
+    fun aSavedNullRouteClearsThePreviousRoute() =
+        runTest {
+            val directory = newDirectory()
+            val scope = newScope()
+            val repository = DataStorePreferencesRepository(directory, scope)
+            repository.saveAppLocation(AppLocation("nhl", "scores", "team/ANA?league=nhl"))
+            repository.saveAppLocation(AppLocation("nhl", "scores", route = null))
+
+            assertEquals(AppLocation("nhl", "scores", route = null), repository.observeAppLocation().first())
+            closeScope(scope)
+
+            val readerScope = newScope()
+            try {
+                val raw = openRawStore(directory, readerScope).data.first()
+                assertNull("the old route must be removed, not left behind", raw[stringPreferencesKey("location_route")])
+            } finally {
+                closeScope(readerScope)
+            }
         }
 
     @Test

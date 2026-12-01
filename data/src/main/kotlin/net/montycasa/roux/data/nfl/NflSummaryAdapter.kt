@@ -3,6 +3,7 @@ package net.montycasa.roux.data.nfl
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import net.montycasa.roux.data.nfl.dto.NflBoxscoreDto
 import net.montycasa.roux.data.nfl.dto.NflBoxscoreStatDto
 import net.montycasa.roux.data.nfl.dto.NflBoxscoreTeamDto
 import net.montycasa.roux.data.nfl.dto.NflCompetitorDto
@@ -20,6 +21,9 @@ import net.montycasa.roux.domain.model.NflGameDetail
 import net.montycasa.roux.domain.model.NflGameStatus
 import net.montycasa.roux.domain.model.NflLeader
 import net.montycasa.roux.domain.model.NflLeaderCategory
+import net.montycasa.roux.domain.model.NflPlayerLine
+import net.montycasa.roux.domain.model.NflPlayerTable
+import net.montycasa.roux.domain.model.NflQuarterScore
 import net.montycasa.roux.domain.model.NflScoringPlay
 import net.montycasa.roux.domain.model.NflScoringQuarter
 import net.montycasa.roux.domain.model.NflTeamLeaders
@@ -35,6 +39,10 @@ import kotlin.time.Instant
  *
  * - `status.type.name` is the state, and `status.type.detail` is the wording the hero prints (`Final`, `Final/OT`).
  * - A competitor's overall record is the `record` entry of type `total`, printed exactly as the feed words it.
+ * - A competitor's `linescores` are that club's quarter points, in payload order. They live on the header, not the
+ *   boxscore, and a fifth entry is overtime.
+ * - The boxscore's `players` blocks are keyed back to the clubs by team abbreviation. Each category keeps its feed
+ *   order, its labels and its athletes' positional values; a category with no athletes is not a table.
  * - A scoring play's `period` is an object, so the quarter comes from `period.number`, never from the status. On a
  *   finished game the status carries no period or clock at all.
  * - Team statistics are selected by `name` and printed from `displayValue` untouched: third-down efficiency is a ratio
@@ -93,12 +101,13 @@ internal object NflSummaryAdapter {
             competitors.firstOrNull { it.homeAway == "away" } ?: return ParseResult.Failure("NFL summary mapping failed: no away club")
         val status = competition.status.toStatus(competition.date)
         val scoring = competition.footballScores(payload.scoringPlays.orEmpty(), home)
+        val playerTables = payload.boxscore.playerTables()
 
         return ParseResult.Success(
             NflGameDetail(
                 status = status,
-                away = away.toClub(status),
-                home = home.toClub(status),
+                away = away.toClub(status, playerTables.forClub(away)),
+                home = home.toClub(status, playerTables.forClub(home)),
                 scoring = scoring,
                 teamStats = payload.boxscore.comparisonRows(),
                 leaders = payload.leaders.orEmpty().mapNotNull { it.toTeamLeaders() },
@@ -146,12 +155,29 @@ internal object NflSummaryAdapter {
      * A scheduled game states no score; any placeholder it might carry is not a result. A final or live game's score is
      * a string in the competitor block and becomes a number only here.
      */
-    private fun NflCompetitorDto.toClub(status: NflGameStatus): NflGameClub =
+    private fun NflCompetitorDto.toClub(
+        status: NflGameStatus,
+        playerTables: List<NflPlayerTable>,
+    ): NflGameClub =
         NflGameClub(
             team = toTeamRef(),
             score = if (status is NflGameStatus.Scheduled) null else score?.trim()?.toIntOrNull(),
             record = overallRecord(),
+            quarterScores = quarterScores(),
+            playerTables = playerTables,
         )
+
+    /**
+     * The club's quarter points in the order the header states them. The entry's period is its position (the payload
+     * omits the number), and a missing `displayValue` is an absent period, not zero.
+     */
+    private fun NflCompetitorDto.quarterScores(): List<NflQuarterScore> =
+        linescores.orEmpty().mapIndexed { index, line ->
+            NflQuarterScore(
+                period = index + 1,
+                points = line.displayValue?.trim()?.toIntOrNull(),
+            )
+        }
 
     /**
      * The club's overall record, from the `total` entry in the competitor's record array. A missing array, a missing
@@ -235,19 +261,91 @@ internal object NflSummaryAdapter {
             if (away == null && home == null) {
                 null
             } else {
-                NflTeamStatComparison(name = name, away = away, home = home)
+                NflTeamStatComparison(
+                    name = name,
+                    away = away?.display,
+                    home = home?.display,
+                    awayValue = away?.numeric,
+                    homeValue = home?.numeric,
+                )
             }
         }
     }
 
-    private fun NflBoxscoreTeamDto.statisticsByName(): Map<String, String> =
+    /** One statistic's printed string and the numeric form its bar is drawn from. */
+    private data class StatValue(
+        val display: String,
+        val numeric: Double?,
+    )
+
+    /**
+     * The boxscore's player tables, keyed by the club abbreviation the block names.
+     *
+     * A category with no athletes is not a table. A row keeps its name and its values as sent, and an athlete without
+     * an id keeps the row with a null id so the screen can draw it without making it a door.
+     */
+    private fun NflBoxscoreDto?.playerTables(): Map<String, List<NflPlayerTable>> =
+        this
+            ?.players
+            .orEmpty()
+            .mapNotNull { block ->
+                val abbreviation =
+                    block.team
+                        ?.abbreviation
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                val tables =
+                    block.statistics.orEmpty().mapNotNull { category ->
+                        val name = category.name?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                        val rows =
+                            category.athletes.orEmpty().mapNotNull { line ->
+                                val athlete = line.athlete
+                                val athleteName = athlete?.displayName?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                                NflPlayerLine(
+                                    athleteId = athlete.id?.takeIf { it.isNotBlank() },
+                                    athleteName = athleteName,
+                                    values = line.stats.orEmpty(),
+                                )
+                            }
+                        if (rows.isEmpty()) return@mapNotNull null
+                        NflPlayerTable(
+                            category = name,
+                            labels = category.labels.orEmpty(),
+                            rows = rows,
+                        )
+                    }
+                abbreviation.uppercase() to tables
+            }.toMap()
+
+    private fun Map<String, List<NflPlayerTable>>.forClub(club: NflCompetitorDto): List<NflPlayerTable> =
+        this[
+            club.team
+                ?.abbreviation
+                ?.trim()
+                ?.uppercase(),
+        ].orEmpty()
+
+    private fun NflBoxscoreTeamDto.statisticsByName(): Map<String, StatValue> =
         statistics
             .orEmpty()
             .mapNotNull { stat ->
                 val name = stat.name?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                val value = stat.displayValue() ?: return@mapNotNull null
-                name to value
+                val display = stat.displayValue() ?: return@mapNotNull null
+                name to StatValue(display = display, numeric = stat.value ?: display.plainNumber())
             }.toMap()
+
+    /**
+     * The number a printed statistic states, for the bar, when the feed left its own `value` blank.
+     *
+     * The captured feed writes `"-"` in `value` for total yards, turnovers and completion attempts while the printed
+     * string is a plain number ("469", "3"). Only a plain number counts: a ratio ("8-17"), a clock ("31:35") and a
+     * fraction ("35/56") each hold two quantities, and drawing one bar across them would invent a comparison the feed
+     * never made.
+     */
+    private fun String.plainNumber(): Double? = trim().takeIf { PLAIN_NUMBER.matches(it) }?.toDouble()
+
+    /** A plain magnitude: digits and at most one decimal point. Everything else is a shape this bar cannot compare. */
+    private val PLAIN_NUMBER = Regex("""^-?\d+(\.\d+)?$""")
 
     /** The feed's string as sent. Whitespace-only is absence, not a value. */
     private fun NflBoxscoreStatDto.displayValue(): String? = displayValue?.takeIf { it.isNotBlank() }

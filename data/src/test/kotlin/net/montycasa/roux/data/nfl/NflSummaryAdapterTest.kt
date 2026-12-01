@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -36,11 +37,240 @@ class NflSummaryAdapterTest {
     }
 
     @Test
+    fun quarterScoresAreReadFromTheHeaderForBothClubsInPayloadOrder() {
+        val detail = parse("nfl-game-401872923.json")
+
+        assertEquals(listOf(1, 2, 3, 4, 5), detail.away.quarterScores.map { it.period })
+        assertEquals(listOf(0, 0, 14, 10, 6), detail.away.quarterScores.map { it.points })
+        assertEquals(listOf(7, 0, 14, 3, 7), detail.home.quarterScores.map { it.points })
+    }
+
+    @Test
+    fun aRegulationFinalCarriesFourQuarterScores() {
+        val detail = parse("nfl-game-401873066.json")
+
+        assertEquals(4, detail.away.quarterScores.size)
+        assertEquals(4, detail.home.quarterScores.size)
+        assertEquals(listOf(1, 2, 3, 4), detail.away.quarterScores.map { it.period })
+    }
+
+    @Test
+    fun aMissingQuarterValueIsNullRatherThanZero() {
+        val detail =
+            mutate("nfl-game-401872923.json") { root ->
+                val competition =
+                    root
+                        .getValue("header")
+                        .jsonObject
+                        .getValue("competitions")
+                        .jsonArray
+                        .first()
+                        .jsonObject
+                val competitors =
+                    competition.getValue("competitors").jsonArray.map { competitor ->
+                        val map = competitor.jsonObject
+                        if (map.getValue("homeAway").jsonPrimitive.content != "away") {
+                            JsonObject(map)
+                        } else {
+                            val lines =
+                                map.getValue("linescores").jsonArray.mapIndexed { index, line ->
+                                    if (index != 1) {
+                                        line
+                                    } else {
+                                        JsonObject(line.jsonObject.toMutableMap().apply { remove("displayValue") })
+                                    }
+                                }
+                            JsonObject(map.toMutableMap().apply { put("linescores", JsonArray(lines)) })
+                        }
+                    }
+                val header = root.getValue("header").jsonObject
+                val updatedCompetition = JsonObject(competition.toMutableMap().apply { put("competitors", JsonArray(competitors)) })
+                root["header"] =
+                    JsonObject(header.toMutableMap().apply { put("competitions", JsonArray(listOf(updatedCompetition))) })
+            }
+
+        assertNull("an absent quarter is not a zero", detail.away.quarterScores[1].points)
+        assertEquals("the other quarters still state their points", 14, detail.away.quarterScores[2].points)
+    }
+
+    @Test
+    fun numericStatValuesAreMappedBesideTheVerbatimDisplayStrings() {
+        val detail = parse("nfl-game-401872923.json")
+        val rows = detail.teamStats.associateBy { it.name }
+
+        val firstDowns = rows.getValue("firstDowns")
+        assertEquals("29", firstDowns.away)
+        assertEquals(29.0, firstDowns.awayValue!!, 0.0)
+        assertEquals(26.0, firstDowns.homeValue!!, 0.0)
+
+        // The captured feed writes "-" in `value` for a few rows while the printed string is a plain number. The bar
+        // takes the number from the text rather than losing the comparison.
+        val yards = rows.getValue("totalYards")
+        assertEquals("469", yards.away)
+        assertEquals("369", yards.home)
+        assertEquals(469.0, yards.awayValue!!, 0.0)
+        assertEquals(369.0, yards.homeValue!!, 0.0)
+        assertEquals(3.0, rows.getValue("turnovers").awayValue!!, 0.0)
+        assertEquals(1.0, rows.getValue("turnovers").homeValue!!, 0.0)
+
+        val thirdDown = rows.getValue("thirdDownEff")
+        assertEquals("8-17", thirdDown.away)
+        assertEquals(0.4705882353, thirdDown.awayValue!!, 1e-9)
+        assertEquals("31:35", rows.getValue("possessionTime").away)
+        assertEquals(1895.0, rows.getValue("possessionTime").awayValue!!, 0.0)
+    }
+
+    @Test
     fun anOverallRecordIsReadFromTheTotalRecordEntry() {
         val detail = parse("nfl-game-401872923.json")
 
         assertEquals("1-0", detail.home.record)
         assertEquals("0-1", detail.away.record)
+    }
+
+    @Test
+    fun bothClubsPlayerTablesAreMappedInTheFeedsCategoryOrder() {
+        val detail = parse("nfl-game-401872923.json")
+        // New Orleans has no defensive interceptions category in this capture; Detroit has all ten.
+        val awayCategories =
+            listOf(
+                "passing",
+                "rushing",
+                "receiving",
+                "fumbles",
+                "defensive",
+                "kickReturns",
+                "puntReturns",
+                "kicking",
+                "punting",
+            )
+        val homeCategories =
+            listOf(
+                "passing",
+                "rushing",
+                "receiving",
+                "fumbles",
+                "defensive",
+                "interceptions",
+                "kickReturns",
+                "puntReturns",
+                "kicking",
+                "punting",
+            )
+
+        assertEquals(awayCategories, detail.away.playerTables.map { it.category })
+        assertEquals(homeCategories, detail.home.playerTables.map { it.category })
+
+        val passing = detail.away.playerTables.first()
+        assertEquals(listOf("C/ATT", "YDS", "AVG", "TD", "INT", "SACKS", "QBR", "RTG"), passing.labels)
+        val shough = passing.rows.first()
+        assertEquals("4360689", shough.athleteId)
+        assertEquals("Tyler Shough", shough.athleteName)
+        assertEquals(listOf("35/56", "410", "7.3", "3", "2", "5-32", "47.6", "87.6"), shough.values)
+
+        val goff =
+            detail.home.playerTables
+                .first()
+                .rows
+                .first()
+        assertEquals("3046779", goff.athleteId)
+        assertEquals("Jared Goff", goff.athleteName)
+    }
+
+    @Test
+    fun aCategoryWithNoAthletesProducesNoTable() {
+        val withoutAwayPassing =
+            mutate("nfl-game-401872923.json") { root ->
+                val boxscore = root.getValue("boxscore").jsonObject
+                val players =
+                    boxscore.getValue("players").jsonArray.map { block ->
+                        val map = block.jsonObject
+                        if (map
+                                .getValue("team")
+                                .jsonObject
+                                .getValue("abbreviation")
+                                .jsonPrimitive.content != "NO"
+                        ) {
+                            JsonObject(map)
+                        } else {
+                            val statistics =
+                                map.getValue("statistics").jsonArray.map { category ->
+                                    val categoryMap = category.jsonObject
+                                    if (categoryMap.getValue("name").jsonPrimitive.content != "passing") {
+                                        category
+                                    } else {
+                                        JsonObject(categoryMap.toMutableMap().apply { put("athletes", JsonArray(emptyList())) })
+                                    }
+                                }
+                            JsonObject(map.toMutableMap().apply { put("statistics", JsonArray(statistics)) })
+                        }
+                    }
+                root["boxscore"] =
+                    JsonObject(boxscore.toMutableMap().apply { put("players", JsonArray(players)) })
+            }
+
+        assertEquals(8, withoutAwayPassing.away.playerTables.size)
+        assertTrue(withoutAwayPassing.away.playerTables.none { it.category == "passing" })
+        assertEquals("the other club keeps its passing table", 10, withoutAwayPassing.home.playerTables.size)
+    }
+
+    @Test
+    fun anAthleteWithoutAnIdKeepsTheRow() {
+        val withoutAwayId =
+            mutate("nfl-game-401872923.json") { root ->
+                val boxscore = root.getValue("boxscore").jsonObject
+                val players =
+                    boxscore.getValue("players").jsonArray.map { block ->
+                        val map = block.jsonObject
+                        if (map
+                                .getValue("team")
+                                .jsonObject
+                                .getValue("abbreviation")
+                                .jsonPrimitive.content != "NO"
+                        ) {
+                            JsonObject(map)
+                        } else {
+                            val statistics =
+                                map.getValue("statistics").jsonArray.map { category ->
+                                    val categoryMap = category.jsonObject
+                                    if (categoryMap.getValue("name").jsonPrimitive.content != "passing") {
+                                        category
+                                    } else {
+                                        val athletes =
+                                            categoryMap.getValue("athletes").jsonArray.mapIndexed { index, athlete ->
+                                                val athleteMap = athlete.jsonObject
+                                                if (index != 0) {
+                                                    athlete
+                                                } else {
+                                                    val inner = athleteMap.getValue("athlete").jsonObject
+                                                    JsonObject(
+                                                        athleteMap.toMutableMap().apply {
+                                                            put(
+                                                                "athlete",
+                                                                JsonObject(inner.toMutableMap().apply { remove("id") }),
+                                                            )
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        JsonObject(categoryMap.toMutableMap().apply { put("athletes", JsonArray(athletes)) })
+                                    }
+                                }
+                            JsonObject(map.toMutableMap().apply { put("statistics", JsonArray(statistics)) })
+                        }
+                    }
+                root["boxscore"] =
+                    JsonObject(boxscore.toMutableMap().apply { put("players", JsonArray(players)) })
+            }
+
+        val shough =
+            withoutAwayId.away.playerTables
+                .first()
+                .rows
+                .first()
+        assertNull("a missing id must stay missing", shough.athleteId)
+        assertEquals("the row still draws with its name", "Tyler Shough", shough.athleteName)
+        assertEquals(listOf("35/56", "410", "7.3", "3", "2", "5-32", "47.6", "87.6"), shough.values)
     }
 
     @Test
@@ -94,6 +324,35 @@ class NflSummaryAdapterTest {
     }
 
     @Test
+    fun aRatioNeverEarnsABarEvenWhenItsOwnValueIsMissing() {
+        // A ratio or a clock holds two quantities, so it must not be read as one number: a single bar across "35/56"
+        // would invent a comparison the feed never made.
+        val withRatioNumbers =
+            mutate("nfl-game-401872923.json") { root ->
+                val boxscore = root.getValue("boxscore").jsonObject
+                val teams =
+                    boxscore.getValue("teams").jsonArray.map { team ->
+                        val teamMap = team.jsonObject
+                        val statistics =
+                            teamMap.getValue("statistics").jsonArray.map { stat ->
+                                val statMap = stat.jsonObject.toMutableMap()
+                                if (statMap["name"]?.jsonPrimitive?.content == "totalYards") {
+                                    statMap["displayValue"] = JsonPrimitive("35/56")
+                                    statMap["value"] = JsonPrimitive("-")
+                                }
+                                JsonObject(statMap)
+                            }
+                        JsonObject(teamMap.toMutableMap().apply { put("statistics", JsonArray(statistics)) })
+                    }
+                root["boxscore"] = JsonObject(boxscore.toMutableMap().apply { put("teams", JsonArray(teams)) })
+            }
+
+        val yards = withRatioNumbers.teamStats.first { it.name == "totalYards" }
+        assertEquals("35/56", yards.away)
+        assertNull(yards.awayValue)
+        assertNull(yards.homeValue)
+    }
+
     fun ratioShapedAndClockShapedStatsAreKeptVerbatim() {
         val detail = parse("nfl-game-401873066.json")
         val rows = detail.teamStats.associateBy { it.name }
@@ -206,6 +465,8 @@ class NflSummaryAdapterTest {
                 .single()
                 .plays.size,
         )
+        assertEquals(listOf(0, 3, 7, 0), detail.away.quarterScores.map { it.points })
+        assertEquals(listOf(7, 3, 7, 0), detail.home.quarterScores.map { it.points })
     }
 
     @Test
@@ -219,6 +480,7 @@ class NflSummaryAdapterTest {
         assertNull("a scheduled game states no score", detail.home.score)
         assertNull(detail.away.score)
         assertTrue("there is no scoring before kickoff", detail.scoring.isEmpty())
+        assertTrue("there are no quarter scores before kickoff", detail.away.quarterScores.isEmpty())
         assertTrue("there are no team stats before kickoff", detail.teamStats.isEmpty())
         assertTrue("there are no leaders before kickoff", detail.leaders.isEmpty())
     }
@@ -270,12 +532,24 @@ class NflSummaryAdapterTest {
                 {
                   "homeAway": "home",
                   "score": "17",
-                  "team": {"id": "14", "abbreviation": "LAR", "displayName": "Los Angeles Rams"}
+                  "team": {"id": "14", "abbreviation": "LAR", "displayName": "Los Angeles Rams"},
+                  "linescores": [
+                    {"displayValue": "7"},
+                    {"displayValue": "3"},
+                    {"displayValue": "7"},
+                    {"displayValue": "0"}
+                  ]
                 },
                 {
                   "homeAway": "away",
                   "score": "10",
-                  "team": {"id": "9", "abbreviation": "GB", "displayName": "Green Bay Packers"}
+                  "team": {"id": "9", "abbreviation": "GB", "displayName": "Green Bay Packers"},
+                  "linescores": [
+                    {"displayValue": "0"},
+                    {"displayValue": "3"},
+                    {"displayValue": "7"},
+                    {"displayValue": "0"}
+                  ]
                 }
               ]
             }]

@@ -317,6 +317,48 @@ class ScreenshotMatrixTest {
         assertEquals("one golden per football game state and theme", states.size * 2, captured)
     }
 
+    /** Football's two club pages, in both themes: each club's own player tables under the repeated hero. */
+    @Test
+    fun theFootballClubPagesInBothThemes() {
+        val states = listOf("nfl-game-club-away" to "detail.tab.NO", "nfl-game-club-home" to "detail.tab.DET")
+        val index = mutableIntStateOf(0)
+        val dark = mutableStateOf(false)
+        rule.setContent {
+            RouxTheme(dark = dark.value) {
+                CompositionLocalProvider(LocalLeagueCrestArtwork provides false, LocalTeamLogoArtwork provides false) {
+                    key(index.intValue) {
+                        NflGameScreen(
+                            game = NflGameFixtures.finalGame(),
+                            state = NflGameUiState(detail = Loadable(NflGameFixtures.finalDetail(), Freshness.Fresh, null)),
+                            onBack = {},
+                            onRetry = {},
+                            zone = java.time.ZoneId.of("America/New_York"),
+                        )
+                    }
+                }
+            }
+        }
+        var captured = 0
+        states.forEachIndexed { i, (name, tab) ->
+            listOf(false, true).forEach { isDark ->
+                val theme = if (isDark) "dark" else "light"
+                rule.runOnIdle {
+                    index.intValue = i
+                    dark.value = isDark
+                }
+                rule.waitForIdle()
+                // The click action, not a touch: a ripple runs on the wall clock and would differ between runs. The
+                // pager's own settle animation still needs its time before the photograph.
+                rule.onNodeWithTag(tab).performSemanticsAction(SemanticsActions.OnClick)
+                rule.mainClock.advanceTimeBy(animationSettleMillis)
+                rule.waitForIdle()
+                rule.onRoot().captureRoboImage("src/test/screenshots/matrix/$name-$theme.png")
+                captured++
+            }
+        }
+        assertEquals("one golden per football club page and theme", states.size * 2, captured)
+    }
+
     /**
      * The football day list in both themes, each drawn from the real NFL adapter: a golden of a hand-built day would
      * show the screen, not whether what the adapter makes of the feed renders.
