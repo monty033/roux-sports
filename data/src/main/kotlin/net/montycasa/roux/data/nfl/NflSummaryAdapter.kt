@@ -274,8 +274,21 @@ internal object NflSummaryAdapter {
             .mapNotNull { stat ->
                 val name = stat.name?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
                 val display = stat.displayValue() ?: return@mapNotNull null
-                name to StatValue(display = display, numeric = stat.value)
+                name to StatValue(display = display, numeric = stat.value ?: display.plainNumber())
             }.toMap()
+
+    /**
+     * The number a printed statistic states, for the bar, when the feed left its own `value` blank.
+     *
+     * The captured feed writes `"-"` in `value` for total yards, turnovers and completion attempts while the printed
+     * string is a plain number ("469", "3"). Only a plain number counts: a ratio ("8-17"), a clock ("31:35") and a
+     * fraction ("35/56") each hold two quantities, and drawing one bar across them would invent a comparison the feed
+     * never made.
+     */
+    private fun String.plainNumber(): Double? = trim().takeIf { PLAIN_NUMBER.matches(it) }?.toDouble()
+
+    /** A plain magnitude: digits and at most one decimal point. Everything else is a shape this bar cannot compare. */
+    private val PLAIN_NUMBER = Regex("""^-?\d+(\.\d+)?$""")
 
     /** The feed's string as sent. Whitespace-only is absence, not a value. */
     private fun NflBoxscoreStatDto.displayValue(): String? = displayValue?.takeIf { it.isNotBlank() }

@@ -221,10 +221,10 @@ internal object NflGameFixtures {
     private fun teamStats(): List<NflTeamStatComparison> =
         listOf(
             NflTeamStatComparison("firstDowns", away = "29", home = "26", awayValue = 29.0, homeValue = 26.0),
-            NflTeamStatComparison("totalYards", away = "469", home = "369"),
+            NflTeamStatComparison("totalYards", away = "469", home = "369", awayValue = 469.0, homeValue = 369.0),
             NflTeamStatComparison("netPassingYards", away = "378", home = "204", awayValue = 378.0, homeValue = 204.0),
             NflTeamStatComparison("rushingYards", away = "91", home = "165", awayValue = 91.0, homeValue = 165.0),
-            NflTeamStatComparison("turnovers", away = "3", home = "1"),
+            NflTeamStatComparison("turnovers", away = "3", home = "1", awayValue = 3.0, homeValue = 1.0),
             NflTeamStatComparison(
                 "thirdDownEff",
                 away = "8-17",

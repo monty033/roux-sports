@@ -215,12 +215,19 @@ class NflGameScreenTest {
     fun everyStatWithBothNumbersDrawsASplitBarAndAMissingNumberDrawsNone() {
         show()
 
-        rule.onNodeWithTag("nflGame.stat.firstDowns.bar").assertExists()
-        rule.onNodeWithTag("nflGame.stat.thirdDownEff.bar").assertExists()
-        rule.onNodeWithTag("nflGame.stat.possessionTime.bar").assertExists()
-        // The captured feed prints these numbers but states "-" as their numeric value.
-        rule.onAllNodesWithTag("nflGame.stat.totalYards.bar").assertCountEquals(0)
-        rule.onAllNodesWithTag("nflGame.stat.turnovers.bar").assertCountEquals(0)
+        // Every row of the seven draws a bar when both clubs state a number, including the two whose numeric field the
+        // feed leaves as "-" but whose printed text is a plain number.
+        listOf(
+            "firstDowns",
+            "totalYards",
+            "netPassingYards",
+            "rushingYards",
+            "turnovers",
+            "thirdDownEff",
+            "possessionTime",
+        ).forEach { name ->
+            rule.onNodeWithTag("nflGame.stat.$name.bar").assertExists()
+        }
     }
 
     @Test

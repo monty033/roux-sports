@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -102,14 +103,15 @@ class NflSummaryAdapterTest {
         assertEquals(29.0, firstDowns.awayValue!!, 0.0)
         assertEquals(26.0, firstDowns.homeValue!!, 0.0)
 
-        // The captured feed states the numbers but writes "-" in `value` for some rows. The string stays printable and
-        // the numeric side stays absent, which is what stops a bar being invented.
+        // The captured feed writes "-" in `value` for a few rows while the printed string is a plain number. The bar
+        // takes the number from the text rather than losing the comparison.
         val yards = rows.getValue("totalYards")
         assertEquals("469", yards.away)
         assertEquals("369", yards.home)
-        assertNull(yards.awayValue)
-        assertNull(yards.homeValue)
-        assertNull(rows.getValue("turnovers").awayValue)
+        assertEquals(469.0, yards.awayValue!!, 0.0)
+        assertEquals(369.0, yards.homeValue!!, 0.0)
+        assertEquals(3.0, rows.getValue("turnovers").awayValue!!, 0.0)
+        assertEquals(1.0, rows.getValue("turnovers").homeValue!!, 0.0)
 
         val thirdDown = rows.getValue("thirdDownEff")
         assertEquals("8-17", thirdDown.away)
@@ -177,6 +179,35 @@ class NflSummaryAdapterTest {
     }
 
     @Test
+    fun aRatioNeverEarnsABarEvenWhenItsOwnValueIsMissing() {
+        // A ratio or a clock holds two quantities, so it must not be read as one number: a single bar across "35/56"
+        // would invent a comparison the feed never made.
+        val withRatioNumbers =
+            mutate("nfl-game-401872923.json") { root ->
+                val boxscore = root.getValue("boxscore").jsonObject
+                val teams =
+                    boxscore.getValue("teams").jsonArray.map { team ->
+                        val teamMap = team.jsonObject
+                        val statistics =
+                            teamMap.getValue("statistics").jsonArray.map { stat ->
+                                val statMap = stat.jsonObject.toMutableMap()
+                                if (statMap["name"]?.jsonPrimitive?.content == "totalYards") {
+                                    statMap["displayValue"] = JsonPrimitive("35/56")
+                                    statMap["value"] = JsonPrimitive("-")
+                                }
+                                JsonObject(statMap)
+                            }
+                        JsonObject(teamMap.toMutableMap().apply { put("statistics", JsonArray(statistics)) })
+                    }
+                root["boxscore"] = JsonObject(boxscore.toMutableMap().apply { put("teams", JsonArray(teams)) })
+            }
+
+        val yards = withRatioNumbers.teamStats.first { it.name == "totalYards" }
+        assertEquals("35/56", yards.away)
+        assertNull(yards.awayValue)
+        assertNull(yards.homeValue)
+    }
+
     fun ratioShapedAndClockShapedStatsAreKeptVerbatim() {
         val detail = parse("nfl-game-401873066.json")
         val rows = detail.teamStats.associateBy { it.name }
