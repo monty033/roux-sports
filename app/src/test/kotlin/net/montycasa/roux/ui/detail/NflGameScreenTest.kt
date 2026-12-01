@@ -1,8 +1,13 @@
 package net.montycasa.roux.ui.detail
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -11,12 +16,17 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.NflGameStatus
+import net.montycasa.roux.domain.model.NflPlayerId
+import net.montycasa.roux.domain.model.NflPlayerLine
+import net.montycasa.roux.domain.model.NflPlayerTable
 import net.montycasa.roux.ui.theme.RouxTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -47,6 +57,7 @@ class NflGameScreenTest {
         freshness: Freshness = Freshness.Fresh,
         error: LoadError? = null,
         onRetry: () -> Unit = {},
+        onPlayerClick: (NflPlayerId) -> Unit = {},
     ) {
         rule.setContent {
             RouxTheme {
@@ -55,6 +66,7 @@ class NflGameScreenTest {
                     state = NflGameUiState(detail = Loadable(detail, freshness, error)),
                     onBack = {},
                     onRetry = onRetry,
+                    onPlayerClick = onPlayerClick,
                     zone = ZoneId.of("America/New_York"),
                     locale = Locale.US,
                 )
@@ -281,6 +293,157 @@ class NflGameScreenTest {
             rule.onNodeWithTag("nflGame.leaders.DET.$category").assertExists()
         }
     }
+
+    @Test
+    fun thePagerHasThreePagesAndTheStripNamesBothClubs() {
+        show()
+
+        rule.onNodeWithTag("nflGame.pager").assertExists()
+        rule.onNodeWithTag("detail.tab.strip").assertExists()
+        rule.onNodeWithTag("nflGame.page.game").assertExists()
+        rule.onNodeWithTag("detail.tab.Game").assertIsSelected()
+
+        swipeToAway()
+        rule.onNodeWithTag("detail.tab.NO").assertIsSelected()
+
+        rule.onNodeWithTag("detail.tab.DET").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("nflGame.page.club.DET").assertExists()
+        rule.onNodeWithTag("detail.tab.DET").assertIsSelected()
+    }
+
+    @Test
+    fun aShortSwipeMovesFromGameToTheAwayClubPage() {
+        show()
+
+        rule.onNodeWithTag("nflGame.pager").performTouchInput {
+            swipeLeft(startX = right - 20f, endX = right - 140f, durationMillis = 100)
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("nflGame.page.club.NO").assertExists()
+        rule.onNodeWithTag("nflGame.players.NO").assertExists()
+    }
+
+    @Test
+    fun eachClubPageShowsOnlyItsOwnPlayerTables() {
+        show()
+
+        swipeToAway()
+        rule
+            .onNodeWithTag("nflGame.players.NO.passing.row.0.name", useUnmergedTree = true)
+            .assertTextEquals("Tyler Shough")
+        rule.onAllNodesWithTag("nflGame.players.DET").assertCountEquals(0)
+        rule.onAllNodesWithText("Jared Goff").assertCountEquals(0)
+
+        rule.onNodeWithTag("detail.tab.DET").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("nflGame.page.club.DET").assertExists()
+        rule
+            .onNodeWithTag("nflGame.players.DET.passing.row.0.name", useUnmergedTree = true)
+            .assertTextEquals("Jared Goff")
+        rule.onAllNodesWithTag("nflGame.players.NO").assertCountEquals(0)
+        rule.onAllNodesWithText("Tyler Shough").assertCountEquals(0)
+    }
+
+    @Test
+    fun anAthleteRowWithAnIdOpensThePlayerAndARowWithoutOneDoesNot() {
+        val table =
+            NflPlayerTable(
+                category = "passing",
+                labels = listOf("C/ATT", "YDS"),
+                rows =
+                    listOf(
+                        NflPlayerLine("4360689", "Tyler Shough", listOf("35/56", "410")),
+                        NflPlayerLine(null, "No Id Player", listOf("1/1", "9")),
+                    ),
+            )
+        val detail =
+            NflGameFixtures.finalDetail().let { detail ->
+                detail.copy(away = detail.away.copy(playerTables = listOf(table)))
+            }
+        val opened = mutableListOf<NflPlayerId>()
+        show(detail = detail, onPlayerClick = { opened += it })
+        swipeToAway()
+
+        rule.onNodeWithTag("nflGame.players.NO.passing.row.0").assertHasClickAction().performClick()
+        assertEquals(listOf(NflPlayerId("4360689")), opened)
+        rule.onNodeWithTag("nflGame.players.NO.passing.row.1").assertHasNoClickAction()
+    }
+
+    @Test
+    fun aGameWithNoPlayerTablesStillOpensTheClubPageAndStatesTheAbsence() {
+        show(detail = NflGameFixtures.craftedScheduledDetail(), game = NflGameFixtures.scheduledGame())
+
+        swipeToAway("GB")
+        rule.onNodeWithTag("nflGame.players.GB").assertExists()
+        rule.onNodeWithText("Player stats were not reported for this game.").assertExists()
+    }
+
+    @Test
+    fun aFittingTableLeavesTheSwipeToThePager() {
+        val fitting =
+            NflGameFixtures.finalDetail().let { detail ->
+                detail.copy(
+                    away = detail.away.copy(playerTables = detail.away.playerTables.filter { it.category == "fumbles" }),
+                )
+            }
+        show(detail = fitting)
+        swipeToAway()
+
+        assertTrue(
+            "a fitting table must not attach a horizontal scroll at all",
+            !hasHorizontalScroll("nflGame.players.NO.fumbles.table"),
+        )
+        // The fitting table does not take the drag, so the pager still turns on a short swipe.
+        rule.onNodeWithTag("nflGame.pager").performTouchInput {
+            swipeLeft(startX = right - 20f, endX = right - 140f, durationMillis = 100)
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("nflGame.page.club.DET").assertExists()
+    }
+
+    @Test
+    fun aTableTooWideForTheViewportExposesHorizontalScroll() {
+        show()
+        swipeToAway()
+
+        assertTrue(
+            "the eight-column passing table must attach a horizontal scroll",
+            hasHorizontalScroll("nflGame.players.NO.passing.table"),
+        )
+        val travel = horizontalTravel("nflGame.players.NO.passing.table")
+        assertTrue("the eight-column passing table must scroll, travel=$travel", travel > 0f)
+    }
+
+    @Test
+    fun categoryHeadingsReadAsWords() {
+        assertEquals("Passing", playerCategoryHeading("passing"))
+        assertEquals("Kick returns", playerCategoryHeading("kickReturns"))
+        assertEquals("Punt returns", playerCategoryHeading("puntReturns"))
+    }
+
+    private fun swipeToAway(abbreviation: String = "NO") {
+        rule.onNodeWithTag("nflGame.pager").performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        rule.onNodeWithTag("nflGame.page.club.$abbreviation").assertExists()
+    }
+
+    private fun hasHorizontalScroll(tag: String): Boolean =
+        rule
+            .onNodeWithTag(tag)
+            .fetchSemanticsNode()
+            .config
+            .getOrNull(SemanticsProperties.HorizontalScrollAxisRange) != null
+
+    private fun horizontalTravel(tag: String): Float =
+        rule
+            .onNodeWithTag(tag)
+            .fetchSemanticsNode()
+            .config
+            .getOrNull(SemanticsProperties.HorizontalScrollAxisRange)
+            ?.maxValue
+            ?.invoke() ?: 0f
 
     @Test
     fun aCraftedLiveGameShowsItsQuarterAndClockAndLiveScores() {

@@ -129,6 +129,151 @@ class NflSummaryAdapterTest {
     }
 
     @Test
+    fun bothClubsPlayerTablesAreMappedInTheFeedsCategoryOrder() {
+        val detail = parse("nfl-game-401872923.json")
+        // New Orleans has no defensive interceptions category in this capture; Detroit has all ten.
+        val awayCategories =
+            listOf(
+                "passing",
+                "rushing",
+                "receiving",
+                "fumbles",
+                "defensive",
+                "kickReturns",
+                "puntReturns",
+                "kicking",
+                "punting",
+            )
+        val homeCategories =
+            listOf(
+                "passing",
+                "rushing",
+                "receiving",
+                "fumbles",
+                "defensive",
+                "interceptions",
+                "kickReturns",
+                "puntReturns",
+                "kicking",
+                "punting",
+            )
+
+        assertEquals(awayCategories, detail.away.playerTables.map { it.category })
+        assertEquals(homeCategories, detail.home.playerTables.map { it.category })
+
+        val passing = detail.away.playerTables.first()
+        assertEquals(listOf("C/ATT", "YDS", "AVG", "TD", "INT", "SACKS", "QBR", "RTG"), passing.labels)
+        val shough = passing.rows.first()
+        assertEquals("4360689", shough.athleteId)
+        assertEquals("Tyler Shough", shough.athleteName)
+        assertEquals(listOf("35/56", "410", "7.3", "3", "2", "5-32", "47.6", "87.6"), shough.values)
+
+        val goff =
+            detail.home.playerTables
+                .first()
+                .rows
+                .first()
+        assertEquals("3046779", goff.athleteId)
+        assertEquals("Jared Goff", goff.athleteName)
+    }
+
+    @Test
+    fun aCategoryWithNoAthletesProducesNoTable() {
+        val withoutAwayPassing =
+            mutate("nfl-game-401872923.json") { root ->
+                val boxscore = root.getValue("boxscore").jsonObject
+                val players =
+                    boxscore.getValue("players").jsonArray.map { block ->
+                        val map = block.jsonObject
+                        if (map
+                                .getValue("team")
+                                .jsonObject
+                                .getValue("abbreviation")
+                                .jsonPrimitive.content != "NO"
+                        ) {
+                            JsonObject(map)
+                        } else {
+                            val statistics =
+                                map.getValue("statistics").jsonArray.map { category ->
+                                    val categoryMap = category.jsonObject
+                                    if (categoryMap.getValue("name").jsonPrimitive.content != "passing") {
+                                        category
+                                    } else {
+                                        JsonObject(categoryMap.toMutableMap().apply { put("athletes", JsonArray(emptyList())) })
+                                    }
+                                }
+                            JsonObject(map.toMutableMap().apply { put("statistics", JsonArray(statistics)) })
+                        }
+                    }
+                root["boxscore"] =
+                    JsonObject(boxscore.toMutableMap().apply { put("players", JsonArray(players)) })
+            }
+
+        assertEquals(8, withoutAwayPassing.away.playerTables.size)
+        assertTrue(withoutAwayPassing.away.playerTables.none { it.category == "passing" })
+        assertEquals("the other club keeps its passing table", 10, withoutAwayPassing.home.playerTables.size)
+    }
+
+    @Test
+    fun anAthleteWithoutAnIdKeepsTheRow() {
+        val withoutAwayId =
+            mutate("nfl-game-401872923.json") { root ->
+                val boxscore = root.getValue("boxscore").jsonObject
+                val players =
+                    boxscore.getValue("players").jsonArray.map { block ->
+                        val map = block.jsonObject
+                        if (map
+                                .getValue("team")
+                                .jsonObject
+                                .getValue("abbreviation")
+                                .jsonPrimitive.content != "NO"
+                        ) {
+                            JsonObject(map)
+                        } else {
+                            val statistics =
+                                map.getValue("statistics").jsonArray.map { category ->
+                                    val categoryMap = category.jsonObject
+                                    if (categoryMap.getValue("name").jsonPrimitive.content != "passing") {
+                                        category
+                                    } else {
+                                        val athletes =
+                                            categoryMap.getValue("athletes").jsonArray.mapIndexed { index, athlete ->
+                                                val athleteMap = athlete.jsonObject
+                                                if (index != 0) {
+                                                    athlete
+                                                } else {
+                                                    val inner = athleteMap.getValue("athlete").jsonObject
+                                                    JsonObject(
+                                                        athleteMap.toMutableMap().apply {
+                                                            put(
+                                                                "athlete",
+                                                                JsonObject(inner.toMutableMap().apply { remove("id") }),
+                                                            )
+                                                        },
+                                                    )
+                                                }
+                                            }
+                                        JsonObject(categoryMap.toMutableMap().apply { put("athletes", JsonArray(athletes)) })
+                                    }
+                                }
+                            JsonObject(map.toMutableMap().apply { put("statistics", JsonArray(statistics)) })
+                        }
+                    }
+                root["boxscore"] =
+                    JsonObject(boxscore.toMutableMap().apply { put("players", JsonArray(players)) })
+            }
+
+        val shough =
+            withoutAwayId.away.playerTables
+                .first()
+                .rows
+                .first()
+        assertNull("a missing id must stay missing", shough.athleteId)
+        assertEquals("the row still draws with its name", "Tyler Shough", shough.athleteName)
+        assertEquals(listOf("35/56", "410", "7.3", "3", "2", "5-32", "47.6", "87.6"), shough.values)
+    }
+
+    @Test
     fun aClubWithoutARecordIsBlankRatherThanZeroZero() {
         val withoutAwayRecord =
             mutate("nfl-game-401872923.json") { root ->

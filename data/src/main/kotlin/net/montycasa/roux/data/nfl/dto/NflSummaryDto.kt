@@ -55,6 +55,29 @@ data class NflScoringClockDto(
 @Serializable
 data class NflBoxscoreDto(
     val teams: List<NflBoxscoreTeamDto>? = null,
+    val players: List<NflBoxscorePlayerTeamDto>? = null,
+)
+
+/** One club's player-stat block in the boxscore, in the feed's category order. */
+@Serializable
+data class NflBoxscorePlayerTeamDto(
+    val team: NflTeamDto? = null,
+    val statistics: List<NflPlayerStatisticsDto>? = null,
+)
+
+/** One player-stat category: its feed name, its column headings, and its athlete lines. */
+@Serializable
+data class NflPlayerStatisticsDto(
+    val name: String? = null,
+    val labels: List<String>? = null,
+    val athletes: List<NflBoxscoreAthleteDto>? = null,
+)
+
+/** One athlete line in a player-stat category. `stats` is positional against the category's labels. */
+@Serializable
+data class NflBoxscoreAthleteDto(
+    val athlete: NflLeaderAthleteDto? = null,
+    val stats: List<String>? = null,
 )
 
 @Serializable

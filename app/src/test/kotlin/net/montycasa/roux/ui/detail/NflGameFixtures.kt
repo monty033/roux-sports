@@ -9,6 +9,8 @@ import net.montycasa.roux.domain.model.NflGameDetail
 import net.montycasa.roux.domain.model.NflGameStatus
 import net.montycasa.roux.domain.model.NflLeader
 import net.montycasa.roux.domain.model.NflLeaderCategory
+import net.montycasa.roux.domain.model.NflPlayerLine
+import net.montycasa.roux.domain.model.NflPlayerTable
 import net.montycasa.roux.domain.model.NflQuarterScore
 import net.montycasa.roux.domain.model.NflScoringPlay
 import net.montycasa.roux.domain.model.NflScoringQuarter
@@ -72,6 +74,7 @@ internal object NflGameFixtures {
                     score = 30,
                     record = "0-1",
                     quarterScores = quarters(0, 0, 14, 10, 6),
+                    playerTables = awayPlayerTables(),
                 ),
             home =
                 NflGameClub(
@@ -79,6 +82,7 @@ internal object NflGameFixtures {
                     score = 31,
                     record = "1-0",
                     quarterScores = quarters(7, 0, 14, 3, 7),
+                    playerTables = homePlayerTables(),
                 ),
             scoring = scoring(),
             teamStats = teamStats(),
@@ -136,6 +140,90 @@ internal object NflGameFixtures {
 
     private fun quarters(vararg points: Int): List<NflQuarterScore> =
         points.mapIndexed { index, value -> NflQuarterScore(period = index + 1, points = value) }
+
+    /**
+     * A representative slice of the captured player tables: passing is the eight-column table that must slide, fumbles
+     * is the three-column table that must fit, and rushing sits between them.
+     */
+    private fun awayPlayerTables(): List<NflPlayerTable> =
+        listOf(
+            NflPlayerTable(
+                category = "passing",
+                labels = listOf("C/ATT", "YDS", "AVG", "TD", "INT", "SACKS", "QBR", "RTG"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "4360689",
+                            athleteName = "Tyler Shough",
+                            values = listOf("35/56", "410", "7.3", "3", "2", "5-32", "47.6", "87.6"),
+                        ),
+                    ),
+            ),
+            NflPlayerTable(
+                category = "rushing",
+                labels = listOf("CAR", "YDS", "AVG", "TD", "LONG"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "4241457",
+                            athleteName = "Travis Etienne Jr.",
+                            values = listOf("9", "46", "5.1", "0", "14"),
+                        ),
+                    ),
+            ),
+            NflPlayerTable(
+                category = "fumbles",
+                labels = listOf("FUM", "LOST", "REC"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "4360689",
+                            athleteName = "Tyler Shough",
+                            values = listOf("0", "0", "0"),
+                        ),
+                    ),
+            ),
+        )
+
+    private fun homePlayerTables(): List<NflPlayerTable> =
+        listOf(
+            NflPlayerTable(
+                category = "passing",
+                labels = listOf("C/ATT", "YDS", "AVG", "TD", "INT", "SACKS", "QBR", "RTG"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "3046779",
+                            athleteName = "Jared Goff",
+                            values = listOf("26/39", "206", "5.3", "2", "0", "1-2", "52.8", "96.7"),
+                        ),
+                    ),
+            ),
+            NflPlayerTable(
+                category = "rushing",
+                labels = listOf("CAR", "YDS", "AVG", "TD", "LONG"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "4429795",
+                            athleteName = "Jahmyr Gibbs",
+                            values = listOf("29", "156", "5.4", "2", "45"),
+                        ),
+                    ),
+            ),
+            NflPlayerTable(
+                category = "fumbles",
+                labels = listOf("FUM", "LOST", "REC"),
+                rows =
+                    listOf(
+                        NflPlayerLine(
+                            athleteId = "3046779",
+                            athleteName = "Jared Goff",
+                            values = listOf("0", "0", "0"),
+                        ),
+                    ),
+            ),
+        )
 
     /** Crafted scheduled state, mirroring the adapter's synthetic pre-kickoff payload. */
     fun craftedScheduledDetail(): NflGameDetail =

@@ -4,7 +4,9 @@ package net.montycasa.roux.ui.detail
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,12 +17,15 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -29,16 +34,20 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import net.montycasa.roux.R
 import net.montycasa.roux.domain.Freshness
+import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.NflGameClub
 import net.montycasa.roux.domain.model.NflGameDetail
 import net.montycasa.roux.domain.model.NflGameStatus
 import net.montycasa.roux.domain.model.NflLeaderCategory
 import net.montycasa.roux.domain.model.NflPlayerId
+import net.montycasa.roux.domain.model.NflPlayerTable
 import net.montycasa.roux.domain.model.NflQuarterScore
 import net.montycasa.roux.domain.model.NflScoringPlay
 import net.montycasa.roux.domain.model.NflTeamStatComparison
@@ -79,40 +88,241 @@ fun NflGameScreen(
         if (detail == null) {
             EmptyGame(state = state, onRetry = onRetry)
         } else {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp),
-            ) {
-                GameHero(detail = detail, game = game, zone = zone, locale = locale)
+            // 0 is Game; 1 and 2 are the away and home clubs, in that order. The three are pages, so a swipe moves
+            // between them the same way the pills do.
+            val pager = rememberPagerState(initialPage = 0) { 3 }
+            val scope = rememberCoroutineScope()
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.weight(1f).testTag("nflGame.pager"),
+            ) { page ->
+                // Each page keeps its own scroll offset, and carries its own copy of the hero so the top of the page
+                // reads the same whichever club you land on.
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 16.dp),
+                ) {
+                    GameHero(detail = detail, game = game, zone = zone, locale = locale)
+                    when (page) {
+                        0 -> {
+                            NflGamePage(detail = detail, state = state, onPlayerClick = onPlayerClick)
+                        }
 
-                if (detail.away.quarterScores.isNotEmpty() || detail.home.quarterScores.isNotEmpty()) {
-                    QuarterScores(detail = detail)
+                        else -> {
+                            NflClubPage(
+                                club = if (page == 1) detail.away else detail.home,
+                                onPlayerClick = onPlayerClick,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
                 }
-                if (detail.scoring.isNotEmpty()) {
-                    ScoringByQuarter(detail = detail)
-                }
-                if (detail.teamStats.isNotEmpty()) {
-                    TeamStats(detail = detail)
-                }
-                if (detail.leaders.any { it.categories.isNotEmpty() }) {
-                    Leaders(detail = detail, onPlayerClick = onPlayerClick)
-                }
+            }
 
-                if (state.detail.freshness is Freshness.Stale) {
-                    Text(
-                        stringResource(R.string.nfl_game_stale),
-                        modifier = Modifier.padding(top = 8.dp).testTag("nflGame.stale"),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LocalRouxAccents.current.muted,
-                    )
-                }
-                Spacer(Modifier.height(16.dp))
+            DetailTabStrip(
+                away = detail.away.team,
+                home = detail.home.team,
+                selected = pager.currentPage,
+                onSelect = { index -> scope.launch { pager.animateScrollToPage(index) } },
+            )
+        }
+    }
+}
+
+/** Page 0: everything the football page has always shown, with the hero drawn above it by the pager. */
+@Composable
+private fun NflGamePage(
+    detail: NflGameDetail,
+    state: NflGameUiState,
+    onPlayerClick: (NflPlayerId) -> Unit,
+) {
+    Column(Modifier.testTag("nflGame.page.game")) {
+        if (detail.away.quarterScores.isNotEmpty() || detail.home.quarterScores.isNotEmpty()) {
+            QuarterScores(detail = detail)
+        }
+        if (detail.scoring.isNotEmpty()) {
+            ScoringByQuarter(detail = detail)
+        }
+        if (detail.teamStats.isNotEmpty()) {
+            TeamStats(detail = detail)
+        }
+        if (detail.leaders.any { it.categories.isNotEmpty() }) {
+            Leaders(detail = detail, onPlayerClick = onPlayerClick)
+        }
+        if (state.detail.freshness is Freshness.Stale) {
+            Text(
+                stringResource(R.string.nfl_game_stale),
+                modifier = Modifier.padding(top = 8.dp).testTag("nflGame.stale"),
+                style = MaterialTheme.typography.labelSmall,
+                color = LocalRouxAccents.current.muted,
+            )
+        }
+    }
+}
+
+/** One club's page: one emphasised card naming the club and holding its own player tables. */
+@Composable
+private fun NflClubPage(
+    club: NflGameClub,
+    onPlayerClick: (NflPlayerId) -> Unit,
+) {
+    val abbreviation = club.team.abbrev
+    Column(Modifier.testTag("nflGame.page.club.$abbreviation")) {
+        SectionCard(
+            title = "${TeamNames.cityAndName(club.team).second} Player Stats",
+            tag = "nflGame.players.$abbreviation",
+            loadable = Loadable(club.playerTables, Freshness.Fresh, null),
+            failureLabel = PLAYER_STATS_MISSING,
+            emphasised = true,
+            headerCrest = club.team,
+        ) { tables ->
+            if (tables.isEmpty()) {
+                EmptySectionLine(PLAYER_STATS_MISSING)
+            } else {
+                NflPlayerTables(abbreviation = abbreviation, tables = tables, onPlayerClick = onPlayerClick)
             }
         }
     }
 }
+
+@Composable
+private fun NflPlayerTables(
+    abbreviation: String,
+    tables: List<NflPlayerTable>,
+    onPlayerClick: (NflPlayerId) -> Unit,
+) {
+    Column {
+        tables.forEachIndexed { index, table ->
+            if (index > 0) PeriodDivider(tag = "nflGame.players.$abbreviation.divider")
+            NflPlayerTableBlock(abbreviation = abbreviation, table = table, onPlayerClick = onPlayerClick)
+        }
+    }
+}
+
+/**
+ * One player-stat block: the category heading, the feed's labels, then one row per athlete.
+ *
+ * The table is as wide as its columns need; the sideways scroll is attached only when that width exceeds the viewport.
+ * A fitting table therefore leaves horizontal drags to the pager, exactly as the football standings table does.
+ */
+@Composable
+private fun NflPlayerTableBlock(
+    abbreviation: String,
+    table: NflPlayerTable,
+    onPlayerClick: (NflPlayerId) -> Unit,
+) {
+    val heading = playerCategoryHeading(table.category)
+    Column(Modifier.padding(top = 2.dp)) {
+        Text(
+            heading,
+            modifier = Modifier.testTag("nflGame.players.$abbreviation.${table.category}.heading"),
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.height(2.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val nameWidth = PLAYER_NAME_COLUMN
+            val statWidth = PLAYER_STAT_COLUMN
+            val needed = nameWidth + statWidth * table.labels.size
+            val tableWidth = if (needed > maxWidth) needed else maxWidth
+            val scroll = rememberScrollState()
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .then(if (needed > maxWidth) Modifier.horizontalScroll(scroll) else Modifier)
+                    .testTag("nflGame.players.$abbreviation.${table.category}.table"),
+            ) {
+                Column(Modifier.width(tableWidth)) {
+                    Row(
+                        Modifier.width(tableWidth).height(PLAYER_HEADER_HEIGHT),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Spacer(Modifier.weight(1f))
+                        table.labels.forEach { label ->
+                            Box(
+                                Modifier.width(statWidth),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                Text(
+                                    label,
+                                    modifier =
+                                        Modifier.testTag(
+                                            "nflGame.players.$abbreviation.${table.category}.header.$label",
+                                        ),
+                                    textAlign = TextAlign.End,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LocalRouxAccents.current.muted,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    table.rows.forEachIndexed { index, row ->
+                        val athleteId = row.athleteId
+                        val action =
+                            athleteId?.let { id ->
+                                Modifier.clickable(role = Role.Button) { onPlayerClick(NflPlayerId(id)) }
+                            } ?: Modifier
+                        Row(
+                            Modifier
+                                .width(tableWidth)
+                                .heightIn(min = PLAYER_ROW_HEIGHT)
+                                .then(action)
+                                .testTag("nflGame.players.$abbreviation.${table.category}.row.$index"),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                row.athleteName,
+                                modifier =
+                                    Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
+                                        .testTag(
+                                            "nflGame.players.$abbreviation.${table.category}.row.$index.name",
+                                        ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            row.values.forEachIndexed { valueIndex, value ->
+                                Box(
+                                    Modifier.width(statWidth),
+                                    contentAlignment = Alignment.CenterEnd,
+                                ) {
+                                    Text(
+                                        value,
+                                        modifier =
+                                            Modifier.testTag(
+                                                "nflGame.players.$abbreviation.${table.category}" +
+                                                    ".row.$index.value.$valueIndex",
+                                            ),
+                                        textAlign = TextAlign.End,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The heading a club would read for a feed category: a single lowercase word is capitalised, and a camelCase name is
+ * split into words with only its first word capitalised ("kickReturns" -> "Kick returns").
+ */
+internal fun playerCategoryHeading(category: String): String {
+    val words = category.replace(Regex("([a-z])([A-Z])"), "$1 $2").lowercase()
+    return words.replaceFirstChar { it.uppercaseChar() }
+}
+
+private const val PLAYER_STATS_MISSING = "Player stats were not reported for this game."
 
 @Composable
 private fun EmptyGame(
@@ -694,6 +904,10 @@ private const val REGULATION_QUARTERS = 4
 private const val OVERTIME = 5
 
 private val HERO_CREST = 38.dp
+private val PLAYER_NAME_COLUMN = 132.dp
+private val PLAYER_STAT_COLUMN = 42.dp
+private val PLAYER_HEADER_HEIGHT = 22.dp
+private val PLAYER_ROW_HEIGHT = 48.dp
 
 /**
  * Hockey's grid gives each period 40 dp, which is right for at most five columns. A football scoreline has six once
