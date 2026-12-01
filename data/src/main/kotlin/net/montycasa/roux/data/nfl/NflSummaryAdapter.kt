@@ -204,7 +204,11 @@ internal object NflSummaryAdapter {
         return TeamRef(
             key = TeamKey(League.NFL, abbreviation),
             name = team?.displayName ?: team?.name,
-            shortName = team?.shortDisplayName,
+            // The summary's team objects state the club in `name` ("Lions") and the place in `location`; they never
+            // send `shortDisplayName`, so reading only that left every football club printing its full name.
+            shortName =
+                team?.shortDisplayName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: team?.name?.trim()?.takeIf { it.isNotEmpty() && it != team?.displayName },
             logoUrl = light?.href ?: team?.logo,
             darkLogoUrl = dark?.href,
         )

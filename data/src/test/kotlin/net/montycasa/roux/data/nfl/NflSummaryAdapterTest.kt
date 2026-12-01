@@ -37,6 +37,18 @@ class NflSummaryAdapterTest {
     }
 
     @Test
+    fun eachClubIsNamedByItsOwnNameAndNotItsFullOne() {
+        // The summary's team objects send `name: "Lions"` and never `shortDisplayName`, so a club page titled from the
+        // short name printed "Detroit Lions Player Stats" on the device while the fixture-fed screenshot said "Lions".
+        val detail = parse("nfl-game-401872923.json")
+
+        assertEquals("Saints", detail.away.team.shortName)
+        assertEquals("Lions", detail.home.team.shortName)
+        assertEquals("New Orleans Saints", detail.away.team.name)
+        assertEquals("Detroit Lions", detail.home.team.name)
+    }
+
+    @Test
     fun quarterScoresAreReadFromTheHeaderForBothClubsInPayloadOrder() {
         val detail = parse("nfl-game-401872923.json")
 
