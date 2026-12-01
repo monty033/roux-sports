@@ -123,6 +123,10 @@ data class NflLeaderDto(
 data class NflLeaderAthleteDto(
     val id: String? = null,
     val displayName: String? = null,
+    /** The feed's own abbreviated form ("T. Shough") where it states one; hockey's feed always does. */
+    val shortName: String? = null,
+    val firstName: String? = null,
+    val lastName: String? = null,
     val headshot: NflLeaderHeadshotDto? = null,
 )
 

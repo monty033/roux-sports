@@ -123,6 +123,7 @@ fun GameDetailScreen(
                     series = series,
                     awayRecord = awayRecord,
                     homeRecord = homeRecord,
+                    showPlace = page == 0,
                 )
 
                 when (page) {

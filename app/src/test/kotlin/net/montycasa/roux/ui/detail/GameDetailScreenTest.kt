@@ -1528,6 +1528,33 @@ class GameDetailScreenTest {
     }
 
     @Test
+    fun `a club page names the club once so the hero drops the place`() {
+        // Same rule as football: the card heading and the pill already say whose page this is.
+        show(fullDetail)
+        compose.onNodeWithTag("detail.hero.away.city", useUnmergedTree = true).assertExists()
+
+        compose.onNodeWithTag("detail.pager").performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+
+        compose.onAllNodesWithTag("detail.hero.away.city", useUnmergedTree = true).assertCountEquals(0)
+        compose.onAllNodesWithTag("detail.hero.home.city", useUnmergedTree = true).assertCountEquals(0)
+        compose.onNodeWithTag("detail.hero.away.name", useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun `a short swipe of a hundred and twenty pixels turns the page`() {
+        // The reach football is held to. A reader should not have to drag half the screen to change destination.
+        show(fullDetail)
+
+        compose.onNodeWithTag("detail.pager").performTouchInput {
+            swipeLeft(startX = right - 20f, endX = right - 140f, durationMillis = 100)
+        }
+        compose.waitForIdle()
+
+        compose.onNodeWithText("BLUE JACKETS PLAYER STATS").assertIsDisplayed()
+    }
+
+    @Test
     fun `the pills follow a swipe`() {
         show(fullDetail)
 

@@ -50,6 +50,9 @@ A third level (a filter inside a page, such as a season) belongs in the page's c
   neighbour. This was a real defect on football's standings.
 - The visible highlight follows the page the gesture is *committing to*, not the one it has finished settling on;
   waiting for the settle makes the control lag the content by a third of a second.
+- **A page turns on a 120 dp drag, in every sport.** That is the reach a reader actually uses; a pager that needs half
+  a screen is broken even when it technically works. A drag that starts on a frozen column (a player's name, a club's
+  name) belongs to the pager, so only the numbers may take a horizontal drag away from it.
 
 ## 4. Colour
 
@@ -77,6 +80,7 @@ Both sports use the same scale for the same job:
 | row label (date, week) | `labelMedium` / `labelSmall` |
 | control label | `labelLarge` (chips), `labelMedium` (sub-nav) |
 | failure sentence | `bodyMedium` |
+| player name in a stat table | `bodyMedium`, first initial and surname |
 
 Densities that were measured and settled: a club card crest is 56 dp, a schedule-row crest 32 dp, a standings crest
 34 dp; a schedule row is 12/8 padding inside 16/8 list content, with a fixed label column for the date or week.
@@ -88,6 +92,17 @@ A schedule row: label column, opponent crest, the club's own word for its oppone
 then the trailing content — a result on a finished game, a day and time on an upcoming one, with `Next` in the accent
 above the time for the next game. Hockey and football both use `ClubScheduleRow`; hockey's own list keeps its month
 headings and taps, which is the anatomy football now shares.
+
+**A player is named by first initial and surname** — `T. Shough`, `C. Talbot` — because that is the form hockey's feed
+states and a full first name buys nothing while costing the room its numbers need. A feed that prints full names is
+abbreviated in the adapter, never by shrinking type or truncating the row; a player the feed gives without a surname is
+printed exactly as stated. Leaders follow the same rule, taking the feed's own `shortName` where it sends one.
+
+**One player-stat table serves both sports.** The group word (`FORWARDS`, `PASSING`) is the first cell of the table's
+header row, sitting in the name column; the name column is a fixed 136 dp carrying the player's photo, with initials
+standing in until it loads; the stat columns are 42 dp and are the only thing that scrolls. A sport does not get its own
+table, its own column width or its own heading treatment — football's first attempt did all three and read as a different
+component. If a sport's labels genuinely cannot fit, the shared table changes for both sports.
 
 A stats row is one line: the label takes the row and the figure sits in a fixed value column. A feed's derived figure —
 "per game", a percentage of a percentage — does not earn a second line; where the feed states such a number it also
@@ -109,6 +124,9 @@ in `titleSmall` bold.
   the quarter/period grid (crest, club, one column per period, `T`), then the scoring timeline led by the scoring club's
   crest, then the comparison rows, then leaders and info. A comparison row is a number pair with a bar; a bar is drawn
   only when both sides state a number, never zero-filled to fake one.
+- **A club's own page names the club once.** On a club's destination inside a game detail the hero prints the nickname
+  without the place, because the card heading (`Saints Player Stats`) and the pill already identify it; the game page
+  itself still prints place over name for both clubs.
 - **A scoreboard names its clubs; a table may code them.** The hero row of a game page prints the club's place over its
   name ("BUFFALO" over "Bills"), never its three-letter code, and never a truncated name. A code belongs in a column
   heading or a dense row where a reader is comparing numbers, not where the page introduces the two clubs.
@@ -141,6 +159,8 @@ A visual or behavioural rule is only kept if something fails when it is broken:
 - **Semantic tags** on every control the suite queries, prefixed by surface (`nfl.standings.tab`, `team.schedule`).
 - **A mutation per rule** — revert the rule, watch the named test fail, restore. A rule without a mutation is a
   preference, not a standard.
+- **The same test in both sports for a shared behaviour.** A rule proved only on the newer sport is a rule the older one
+  is exempt from; the 120 dp page turn was held against football alone until hockey was made to prove it too.
 - The full gate (`spotlessCheck lint testDebugUnitTest :app:assembleDebug`) runs on the exact tree that is pushed.
 
 ## Where a sport may differ

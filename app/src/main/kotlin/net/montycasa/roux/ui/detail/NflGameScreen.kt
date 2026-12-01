@@ -101,7 +101,13 @@ fun NflGameScreen(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp),
                 ) {
-                    GameHero(detail = detail, game = game, zone = zone, locale = locale)
+                    GameHero(
+                        detail = detail,
+                        game = game,
+                        zone = zone,
+                        locale = locale,
+                        showPlace = page == 0,
+                    )
                     when (page) {
                         0 -> {
                             NflGamePage(detail = detail, state = state, onPlayerClick = onPlayerClick)
@@ -208,7 +214,6 @@ private fun NflPlayerTables(
                         )
                     },
                 onPlayerClick = { athleteId -> onPlayerClick(NflPlayerId(athleteId)) },
-                statColumnWidth = PLAYER_STAT_COLUMN,
             )
         }
     }
@@ -258,6 +263,8 @@ private fun GameHero(
     game: Game,
     zone: ZoneId,
     locale: Locale,
+    /** False on a club's own page, where the card and the tab already name the club and the place only repeats. */
+    showPlace: Boolean = true,
 ) {
     Column(
         Modifier
@@ -275,9 +282,9 @@ private fun GameHero(
             color = LocalRouxAccents.current.muted,
         )
         Spacer(Modifier.height(10.dp))
-        ClubScoreLine(club = detail.away, fallback = game.awayScore, side = "away")
+        ClubScoreLine(club = detail.away, fallback = game.awayScore, side = "away", showPlace = showPlace)
         Spacer(Modifier.height(6.dp))
-        ClubScoreLine(club = detail.home, fallback = game.homeScore, side = "home")
+        ClubScoreLine(club = detail.home, fallback = game.homeScore, side = "home", showPlace = showPlace)
     }
 }
 
@@ -286,6 +293,7 @@ private fun ClubScoreLine(
     club: NflGameClub,
     fallback: Int?,
     side: String,
+    showPlace: Boolean = true,
 ) {
     val score = club.score ?: fallback
     val record = club.record
@@ -300,7 +308,7 @@ private fun ClubScoreLine(
             .testTag("nflGame.hero.$side.club")
             .padding(vertical = 4.dp),
     ) {
-        if (city != null) {
+        if (showPlace && city != null) {
             // Indented past the crest so the place sits over the club name rather than at the card's edge, exactly
             // as hockey's hero does.
             Text(
@@ -805,12 +813,6 @@ private const val REGULATION_QUARTERS = 4
 private const val OVERTIME = 5
 
 private val HERO_CREST = 38.dp
-
-/**
- * Football's stat columns are wider than hockey's 42 dp so the feed's own labels (C/ATT, QBR, RTG, AVG) fit without
- * clipping at 360 dp. Hockey's constant is untouched; the shared table takes this width only for football.
- */
-private val PLAYER_STAT_COLUMN = 52.dp
 
 /**
  * Hockey's grid gives each period 40 dp, which is right for at most five columns. A football scoreline has six once

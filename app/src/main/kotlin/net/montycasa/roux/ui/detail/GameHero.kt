@@ -55,6 +55,8 @@ internal fun GameHero(
     awayRecord: String? = null,
     /** The home club's season record, already worded, or null when the feed omitted it. */
     homeRecord: String? = null,
+    /** False on a club's own page, where the card and the tab already name the club and the place only repeats. */
+    showPlace: Boolean = true,
 ) {
     Column(
         Modifier
@@ -107,9 +109,23 @@ internal fun GameHero(
             )
         }
         Spacer(Modifier.height(10.dp))
-        TeamScoreLine(team = game.away, score = game.awayScore, side = "away", onTeamClick = onTeamClick, record = awayRecord)
+        TeamScoreLine(
+            team = game.away,
+            score = game.awayScore,
+            side = "away",
+            onTeamClick = onTeamClick,
+            record = awayRecord,
+            showPlace = showPlace,
+        )
         Spacer(Modifier.height(6.dp))
-        TeamScoreLine(team = game.home, score = game.homeScore, side = "home", onTeamClick = onTeamClick, record = homeRecord)
+        TeamScoreLine(
+            team = game.home,
+            score = game.homeScore,
+            side = "home",
+            onTeamClick = onTeamClick,
+            record = homeRecord,
+            showPlace = showPlace,
+        )
     }
 }
 
@@ -120,6 +136,7 @@ private fun TeamScoreLine(
     side: String,
     onTeamClick: (TeamRef) -> Unit,
     record: String?,
+    showPlace: Boolean = true,
 ) {
     val (city, name) = TeamNames.cityAndName(team)
     val clubName = if (city != null) "$city $name" else name
@@ -133,7 +150,7 @@ private fun TeamScoreLine(
             .semantics { contentDescription = clubName }
             .padding(vertical = 4.dp),
     ) {
-        if (city != null) {
+        if (showPlace && city != null) {
             // The city hangs above the line, indented past the crest so it sits over the club name rather than
             // floating at the card's edge.
             Text(

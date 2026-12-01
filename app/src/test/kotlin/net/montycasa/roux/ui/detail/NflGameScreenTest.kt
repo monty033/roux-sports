@@ -288,10 +288,10 @@ class NflGameScreenTest {
         rule.onNodeWithTag("nflGame.leaders.DET.passingYards.category").assertTextEquals("Passing Yards")
         rule
             .onNodeWithTag("nflGame.leaders.DET.passingYards.line")
-            .assertTextEquals("Jared Goff · 26/39, 206 YDS, 2 TD")
+            .assertTextEquals("J. Goff · 26/39, 206 YDS, 2 TD")
         rule
             .onNodeWithTag("nflGame.leaders.NO.passingYards.line")
-            .assertTextEquals("Tyler Shough · 35/56, 410 YDS, 3 TD, 2 INT")
+            .assertTextEquals("T. Shough · 35/56, 410 YDS, 3 TD, 2 INT")
         listOf("passingYards", "rushingYards", "receivingYards", "sacks", "totalTackles").forEach { category ->
             rule.onNodeWithTag("nflGame.leaders.DET.$category").assertExists()
         }
@@ -329,24 +329,55 @@ class NflGameScreenTest {
     }
 
     @Test
+    fun aSwipeThatStartsOnAPlayerNameTurnsThePage() {
+        // The name column is frozen while the numbers scroll, so a drag across a name belongs to the pager. If this
+        // ever fails, the table has swallowed the gesture and the club pages stop turning from the rows.
+        show()
+        swipeToAway()
+
+        rule.onNodeWithTag("nflGame.pager").performTouchInput {
+            // 80 dp in from the pager's left edge is inside the name column, which never scrolls.
+            swipeLeft(startX = left + 80f, endX = left - 40f, durationMillis = 100)
+        }
+        rule.waitForIdle()
+
+        rule.onNodeWithTag("nflGame.page.club.DET").assertExists()
+    }
+
+    @Test
+    fun aClubPageNamesTheClubOnceSoTheHeroDropsThePlace() {
+        // The card says "Saints Player Stats" and the pill says Saints, so the city above the score would be the third
+        // naming of the same club on one screen.
+        show()
+        rule.onNodeWithTag("nflGame.hero.away.city").assertExists()
+
+        swipeToAway()
+
+        rule.onNodeWithTag("nflGame.page.club.NO").assertExists()
+        rule.onAllNodesWithTag("nflGame.hero.away.city").assertCountEquals(0)
+        rule.onAllNodesWithTag("nflGame.hero.home.city").assertCountEquals(0)
+        rule.onNodeWithTag("nflGame.hero.away.name").assertTextEquals("Saints")
+    }
+
+    @Test
     fun eachClubPageShowsOnlyItsOwnPlayerTables() {
         show()
 
         swipeToAway()
         rule
             .onNodeWithTag("nflGame.players.NO.passing.row.0.name", useUnmergedTree = true)
-            .assertTextEquals("Tyler Shough")
+            .assertTextEquals("T. Shough")
         rule.onAllNodesWithTag("nflGame.players.DET").assertCountEquals(0)
-        rule.onAllNodesWithText("Jared Goff").assertCountEquals(0)
+        rule.onAllNodesWithText("J. Goff").assertCountEquals(0)
 
         rule.onNodeWithTag("detail.tab.DET").performClick()
         rule.waitForIdle()
         rule.onNodeWithTag("nflGame.page.club.DET").assertExists()
         rule
             .onNodeWithTag("nflGame.players.DET.passing.row.0.name", useUnmergedTree = true)
-            .assertTextEquals("Jared Goff")
+            .assertTextEquals("J. Goff")
         rule.onAllNodesWithTag("nflGame.players.NO").assertCountEquals(0)
-        rule.onAllNodesWithText("Tyler Shough").assertCountEquals(0)
+        rule.onAllNodesWithText("T. Shough").assertCountEquals(0)
     }
 
     @Test
@@ -357,7 +388,7 @@ class NflGameScreenTest {
                 labels = listOf("C/ATT", "YDS"),
                 rows =
                     listOf(
-                        NflPlayerLine("4360689", "Tyler Shough", listOf("35/56", "410")),
+                        NflPlayerLine("4360689", "T. Shough", listOf("35/56", "410")),
                         NflPlayerLine(null, "No Id Player", listOf("1/1", "9")),
                     ),
             )
@@ -442,13 +473,13 @@ class NflGameScreenTest {
                     listOf(
                         NflPlayerLine(
                             athleteId = "4360689",
-                            athleteName = "Tyler Shough",
+                            athleteName = "T. Shough",
                             values = listOf("35/56", "410", "7.3", "3", "2", "5-32", "47.6", "87.6"),
                             headshotUrl = "https://a.espncdn.com/i/headshots/nfl/players/full/4360689.png",
                         ),
                         NflPlayerLine(
                             athleteId = "3046779",
-                            athleteName = "Jared Goff",
+                            athleteName = "J. Goff",
                             values = listOf("26/39", "206", "5.3", "2", "0", "1-2", "52.8", "96.7"),
                         ),
                     ),
