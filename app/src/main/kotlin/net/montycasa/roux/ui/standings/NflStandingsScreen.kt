@@ -6,10 +6,11 @@ import androidx.annotation.StringRes
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -121,6 +122,29 @@ private fun NflStandingRow.cells(): List<String?> {
     return NflColumn.entries.map { it.cell(this, record) }
 }
 
+/** One page of the standings pager: a mode at a conference, or the league table, which has no conference. */
+private data class NflStandingsPage(
+    val tab: NflStandingsTab,
+    val conference: NflConference?,
+)
+
+/**
+ * The pages a swipe walks, in order: the division for each conference, the conference for each, then the league. It is
+ * one axis, the way hockey's seven standings pages are one axis - the strips are shortcuts across it, not a second
+ * gesture. Grouping by mode is what puts a conference directly after its counterpart, so at the conference table a swipe
+ * moves AFC to NFC instead of leaving the mode behind.
+ */
+private fun nflStandingsPages(): List<NflStandingsPage> =
+    buildList {
+        NflStandingsTab.entries.forEach { tab ->
+            if (tab == NflStandingsTab.League) {
+                add(NflStandingsPage(tab, null))
+            } else {
+                NflConference.entries.forEach { conference -> add(NflStandingsPage(tab, conference)) }
+            }
+        }
+    }
+
 /**
  * Football's standings page.
  *
@@ -147,19 +171,31 @@ fun NflStandingsScreen(
      */
     now: Instant = Clock.System.now(),
 ) {
-    val pages = NflStandingsTab.entries
-    val selectedPage = pages.indexOf(state.tab).coerceAtLeast(0)
-    // Swiping walks the three tabs, exactly as it walks hockey's standings pages. Reading a tab is free once it has
-    // arrived - the view model keeps every table it has read - so a swipe moves the table rather than a spinner.
+    val pages = remember { nflStandingsPages() }
+    val selectedPage =
+        remember(pages, state.tab, state.conference) {
+            pages
+                .indexOfFirst { it.tab == state.tab && (it.conference == null || it.conference == state.conference) }
+                .coerceAtLeast(0)
+        }
+    // A swipe walks one axis: the division for each conference, the conference for each, then the league. The strips
+    // are shortcuts across that list, not a second gesture, which is what hockey's seven standings pages do. Conference
+    // sits directly after the conference it came from, so at the conference table a swipe moves AFC to NFC instead of
+    // leaving the mode behind.
     val pager = rememberPagerState(initialPage = selectedPage) { pages.size }
     LaunchedEffect(selectedPage) {
         if (pager.currentPage != selectedPage) pager.scrollToPage(selectedPage)
     }
     LaunchedEffect(pager.settledPage) {
-        pages.getOrNull(pager.settledPage)?.takeIf { it != state.tab }?.let(onSelectTab)
+        val settled = pages.getOrNull(pager.settledPage) ?: return@LaunchedEffect
+        if (settled.tab != state.tab) onSelectTab(settled.tab)
+        settled.conference?.takeIf { it != state.conference }?.let(onSelectConference)
     }
     // The chips follow the page the gesture is committing to, not the one it has finished settling on.
-    val shownTab = pages[(if (pager.isScrollInProgress) pager.targetPage else pager.currentPage).coerceIn(0, pages.lastIndex)]
+    val shownPage =
+        pages[(if (pager.isScrollInProgress) pager.targetPage else pager.currentPage).coerceIn(0, pages.lastIndex)]
+    val shownTab = shownPage.tab
+    val shownConference = shownPage.conference ?: state.conference
     Column(modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HorizontalPager(
             state = pager,
@@ -172,7 +208,7 @@ fun NflStandingsScreen(
                 ),
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) { page ->
-            val tabsPage = pages[page]
+            val tabsPage = pages[page].tab
             // A neighbouring page draws what has already been read; the selected one also owns the loading, failure
             // and refresh furniture, which is why only it carries the tags the suite queries.
             val pageState =
@@ -181,33 +217,30 @@ fun NflStandingsScreen(
                 } else {
                     state.copy(tab = tabsPage, tables = tablesForTab(tabsPage), loading = false, error = null)
                 }
-            BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Box(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 val columns = rememberColumnWidths(pageState.tables)
-                // The table is as wide as the viewport unless the columns need more, which is the case at large type
-                // sizes: then the whole table slides sideways as one piece, so a header never drifts from its numbers.
-                val needed = columns.total + IDENTITY_MIN
-                val tableWidth = if (needed > maxWidth) needed else maxWidth
+                // The club stays put and the figures move past it: the frozen column is where a drag turns the page, and
+                // the numbers are where it scrolls. Eight columns at hockey's spacing no longer fit a 360 dp phone, and
+                // squeezing them together was the wrong answer - the cushion between figures is what makes them readable.
                 val sideways = rememberScrollState()
                 Column(
-                    Modifier
-                        .fillMaxSize()
-                        // A sideways-scrolling table takes horizontal drags for itself, so it only gets them when it
-                        // has somewhere to go. Otherwise the pager never sees a full drag and takes a longer swipe to
-                        // turn a page than the hockey page, which has nothing competing for the gesture.
-                        .then(if (needed > maxWidth) Modifier.horizontalScroll(sideways) else Modifier)
-                        .then(if (pageState.tab == state.tab) Modifier.testTag("nfl.standings.scroll") else Modifier),
+                    Modifier.fillMaxSize().then(
+                        if (pageState.tab == state.tab) Modifier.testTag("nfl.standings.scroll") else Modifier,
+                    ),
                 ) {
                     NflHeader(
-                        columns,
-                        Modifier.width(tableWidth).heightIn(min = 32.dp).then(
-                            if (pageState.tab ==
-                                state.tab
-                            ) {
-                                Modifier.testTag("nfl.standings.header")
-                            } else {
-                                Modifier
-                            },
-                        ),
+                        columns = columns,
+                        sideways = sideways,
+                        modifier =
+                            Modifier.heightIn(min = 32.dp).then(
+                                if (pageState.tab ==
+                                    state.tab
+                                ) {
+                                    Modifier.testTag("nfl.standings.header")
+                                } else {
+                                    Modifier
+                                },
+                            ),
                     )
                     Spacer(Modifier.height(8.dp))
                     PullToRefreshBox(
@@ -215,7 +248,7 @@ fun NflStandingsScreen(
                         onRefresh,
                         Modifier
                             .weight(1f)
-                            .width(tableWidth)
+                            .fillMaxWidth()
                             .then(
                                 if (pageState.tab == state.tab) {
                                     Modifier.testTag("nfl.standings.refresh").reachTarget("nfl.standings.refresh")
@@ -232,7 +265,7 @@ fun NflStandingsScreen(
                             // with the 48 dp row height keeping them at the touch floor.
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            NflTables(pageState, columns, onTeamClick)
+                            NflTables(pageState, columns, sideways, onTeamClick)
                         }
                     }
                 }
@@ -243,7 +276,7 @@ fun NflStandingsScreen(
         if (shownTab != NflStandingsTab.League) {
             SubNavigationRow(
                 entries = NflConference.entries,
-                selected = state.conference,
+                selected = shownConference,
                 onSelect = onSelectConference,
                 tagPrefix = "nfl.standings.conference",
                 modifier =
@@ -307,6 +340,7 @@ fun NflStandingsScreen(
 private fun NflTables(
     state: NflStandingsUiState,
     columns: ColumnWidths,
+    sideways: ScrollState,
     onTeamClick: (TeamKey) -> Unit,
 ) {
     when {
@@ -338,6 +372,7 @@ private fun NflTables(
                                     (index + 1).toString()
                                 },
                             columns = columns,
+                            sideways = sideways,
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
@@ -409,9 +444,6 @@ private fun ConferenceSwitcher(
 
 // ----- Columns -----------------------------------------------------------------------------------------------------
 
-/** The least the club's name may have: its crest, a rank gutter and three words' worth of room. */
-private val IDENTITY_MIN = RANK_WIDTH + RANK_GAP + CREST_SIZE + CREST_GAP + 56.dp
-
 /** What a numeric column is drawn in: the same monospace, at the same size, as the hockey table's figures. */
 @Composable
 private fun cellStyle(): TextStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
@@ -469,13 +501,16 @@ internal fun measureColumns(
     return ColumnWidths(widths)
 }
 
-// Eight columns, hockey's crest and hockey's type have to share a 360 dp phone, and something has to give: at 5% air the
-// numbers still read as separate figures, which is the thing the table exists for. The club name is what gives - it
-// ellipsizes the way hockey's own table does when its five columns still do not fit, and the crest and the type stay
-// hockey's size rather than shrinking to buy a letter.
-private const val COLUMN_AIR = 0.05f
-private const val COLUMN_GAP_DP = 1f
-private const val COLUMN_FLOOR_DP = 14f
+// A tenth of every column plus a 2 dp gutter, which is the cushion that makes eight monospace figures read as eight
+// figures rather than one number. It is the spacing the table wants; the consequence is that the columns no longer fit a
+// 360 dp phone, so they scroll behind a frozen club column instead of being squeezed together.
+private const val COLUMN_AIR = 0.10f
+private const val COLUMN_GAP_DP = 2f
+private const val COLUMN_FLOOR_DP = 16f
+
+// Rank, crest, gaps and the club's name: the part that stays put while the figures scroll, and the part a drag turns
+// the page on. 150 dp holds the longest club name in the league at hockey's type size.
+private val IDENTITY_WIDTH = 150.dp
 
 // ----- Rows --------------------------------------------------------------------------------------------------------
 
@@ -483,27 +518,34 @@ private const val COLUMN_FLOOR_DP = 14f
 @Composable
 private fun NflHeader(
     columns: ColumnWidths,
+    sideways: ScrollState,
     modifier: Modifier = Modifier,
 ) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-        // Empty gutters where the rank and the crest sit in the rows, so the club column starts in the same place.
-        Spacer(Modifier.width(RANK_WIDTH + RANK_GAP + CREST_SIZE + CREST_GAP))
+        // The frozen column's own heading, exactly as wide as the club beneath it.
         Text(
             stringResource(R.string.standings_team),
-            Modifier.weight(1f),
+            Modifier.width(IDENTITY_WIDTH),
             style = headerStyle(),
             color = Roux.accents.muted,
             maxLines = 1,
         )
-        NflColumn.entries.forEachIndexed { index, column ->
-            Text(
-                stringResource(column.header),
-                Modifier.width(columns.widths[index]).testTag("nfl.standings.col.${column.name}"),
-                textAlign = TextAlign.End,
-                style = headerStyle(),
-                color = Roux.accents.muted,
-                maxLines = 1,
-            )
+        // The names of the figures travel with the figures: they share the rows' scroll state, so a header can never
+        // drift away from the column it names.
+        Row(
+            Modifier.weight(1f).horizontalScroll(sideways).testTag("nfl.standings.figures"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NflColumn.entries.forEachIndexed { index, column ->
+                Text(
+                    stringResource(column.header),
+                    Modifier.width(columns.widths[index]).testTag("nfl.standings.col.${column.name}"),
+                    textAlign = TextAlign.End,
+                    style = headerStyle(),
+                    color = Roux.accents.muted,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }
@@ -514,50 +556,57 @@ private fun NflRow(
     row: NflStandingRow,
     rank: String,
     columns: ColumnWidths,
+    sideways: ScrollState,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Clickable merges the row's texts into one node, so a screen reader offers the club as one control; listRow says
     // neighbouring rows are one run rather than eight stray targets.
     Row(modifier.listRow().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            rank,
-            Modifier.width(RANK_WIDTH).testTag("nfl.standings.rank"),
-            textAlign = TextAlign.End,
-            fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.bodySmall,
-            color = Roux.accents.muted,
-            maxLines = 1,
-        )
-        Spacer(Modifier.width(RANK_GAP))
-        TeamLogo(row.team, CREST_SIZE)
-        Spacer(Modifier.width(CREST_GAP))
-        Text(
-            // The club without its city, the abbreviation only when the feed names nothing else.
-            row.team.shortName ?: row.team.name?.takeIf { it.isNotBlank() } ?: row.team.abbrev,
-            Modifier.weight(1f),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        row.cells().forEachIndexed { index, text ->
+        // The club stays put and takes no sideways scroll handler, so a drag that starts here is left to the pager -
+        // which is how a swipe turns the page on a table whose figures scroll.
+        Row(Modifier.width(IDENTITY_WIDTH), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                // A figure the feed did not state is blank: zero would claim a club that has not scored.
-                text.orEmpty(),
-                Modifier.width(columns.widths[index]).testTag("nfl.standings.cell.$index"),
+                rank,
+                Modifier.width(RANK_WIDTH).testTag("nfl.standings.rank"),
                 textAlign = TextAlign.End,
-                style = cellStyle(),
-                // The percentage is the column the table exists for: the one place the accent is used as type.
-                color =
-                    if (NflColumn.entries[index] == NflColumn.PCT) {
-                        Roux.accents.signature
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    },
-                fontWeight = if (NflColumn.entries[index] == NflColumn.PCT) FontWeight.Bold else FontWeight.Normal,
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.bodySmall,
+                color = Roux.accents.muted,
                 maxLines = 1,
             )
+            Spacer(Modifier.width(RANK_GAP))
+            TeamLogo(row.team, CREST_SIZE)
+            Spacer(Modifier.width(CREST_GAP))
+            Text(
+                // The club without its city, the abbreviation only when the feed names nothing else.
+                row.team.shortName ?: row.team.name?.takeIf { it.isNotBlank() } ?: row.team.abbrev,
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(Modifier.weight(1f).horizontalScroll(sideways), verticalAlignment = Alignment.CenterVertically) {
+            row.cells().forEachIndexed { index, text ->
+                Text(
+                    // A figure the feed did not state is blank: zero would claim a club that has not scored.
+                    text.orEmpty(),
+                    Modifier.width(columns.widths[index]).testTag("nfl.standings.cell.$index"),
+                    textAlign = TextAlign.End,
+                    style = cellStyle(),
+                    // The percentage is the column the table exists for: the one place the accent is used as type.
+                    color =
+                        if (NflColumn.entries[index] == NflColumn.PCT) {
+                            Roux.accents.signature
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    fontWeight = if (NflColumn.entries[index] == NflColumn.PCT) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

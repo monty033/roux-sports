@@ -95,10 +95,17 @@ above the time for the next game. Hockey and football both use `ClubScheduleRow`
 headings and taps, which is the anatomy football now shares.
 
 **A standings row is measured once, not per sport.** Rank gutter 18 dp, crest 34 dp, 6 dp after the rank, 8 dp before the
-name, and the figures in `bodyMedium` monospace with the decisive column (points, percentage) in the accent and bold. A
-sport with more columns does not shrink the crest or the type to fit them: it tightens the air between the figures, and
-when that is spent the club's name ellipsizes — the figures are what the table exists for. Football's eight columns are
-what its names pay for, not its artwork.
+name, and the figures in `bodyMedium` monospace with the decisive column (points, percentage) in the accent and bold.
+
+**When the columns do not fit, the figures scroll behind a frozen club.** Rank, crest and name stay put in a 150 dp
+column; the figures and their headers share one sideways scroll, so a header never drifts from its column. The cushion
+between figures is not negotiable — squashing eight columns into a 360 dp phone is what made them unreadable — so a sport
+with more columns scrolls rather than squeezes. The frozen half is also the gesture half: a horizontal drag that starts
+on the club turns the page, and only a drag that starts on the figures scrolls them.
+
+**A standings pager walks one axis, and the conference is on it.** Every (mode, conference) pair is a page, in mode order,
+with the league last: division for each conference, conference for each, then league. Swiping at the conference table moves
+AFC to NFC; the strips are shortcuts across the same list, never a second axis, so no choice is reachable by tap alone.
 
 **A player is named by first initial and surname** — `T. Shough`, `C. Talbot` — because that is the form hockey's feed
 states and a full first name buys nothing while costing the room its numbers need. A feed that prints full names is
