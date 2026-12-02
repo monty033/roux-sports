@@ -6,7 +6,7 @@
     <string name="nfl_game_loading">Loading the game…</string>
     <string name="nfl_game_scoring_title">Scoring by quarter</string>
     <string name="nfl_game_scoring_summary_title">Scoring summary</string>
-    <string name="nfl_game_stats_title">Team stats</string>
+    <string name="nfl_game_stats_title">Game stats</string>
     <string name="nfl_game_leaders_title">Leaders</string>
     <string name="nfl_game_quarter">Q%1$d</string>
     <string name="nfl_game_overtime">OT</string>

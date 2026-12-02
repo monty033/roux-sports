@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Roux Sports</string>
+    <!-- The game-info card states the same three words in every sport. -->
+    <string name="game_info_title">Game info</string>
+    <string name="game_info_venue">Venue</string>
+    <string name="game_info_watch">Where to watch</string>
+    <string name="game_info_failure">Game info could not be loaded</string>
     <string name="nav_menu">Menu</string>
     <string name="league_chip_my_teams">My Teams</string>
     <string name="league_chip_description">Showing %1$s. Change leagues.</string>

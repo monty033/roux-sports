@@ -81,6 +81,7 @@ Both sports use the same scale for the same job:
 | control label | `labelLarge` (chips), `labelMedium` (sub-nav) |
 | failure sentence | `bodyMedium` |
 | player name in a stat table | `bodyMedium`, first initial and surname |
+| a club's own number in a comparison card | `bodyMedium` bold, 46 dp column |
 
 Densities that were measured and settled: a club card crest is 56 dp, a schedule-row crest 32 dp, a standings crest
 34 dp; a schedule row is 12/8 padding inside 16/8 list content, with a fixed label column for the date or week.
@@ -104,12 +105,27 @@ standing in until it loads; the stat columns are 42 dp and are the only thing th
 table, its own column width or its own heading treatment — football's first attempt did all three and read as a different
 component. If a sport's labels genuinely cannot fit, the shared table changes for both sports.
 
+Crests scale with their job, not with the sport: 38 dp in a game hero, 30 dp beside a card heading, 26 dp beside a row
+that names one player. Two sports drawing one club's face at 24 and 26 dp is how a reader starts to suspect the pages
+were built twice.
+
 A stats row is one line: the label takes the row and the figure sits in a fixed value column. A feed's derived figure —
 "per game", a percentage of a percentage — does not earn a second line; where the feed states such a number it also
 states it as its own stat, and doubling the height of some rows and not others makes the table read as broken.
 
 A section is a card, not a gap: each group of rows sits in its own rounded surface with a bold heading and a divider, so
 a boundary is a shape the eye can find while scrolling.
+
+**Every card is `SectionCard`.** One surface, one heading treatment (uppercase `labelLarge`, semibold, 0.6 sp tracking,
+14 dp padding, 14 dp radius), one failure line, one retry. A sport does not draw its own card wrapper: football had a
+private `GameSection` that matched these numbers exactly, which is precisely why nobody noticed it was a second
+implementation waiting to drift.
+
+**One comparison card serves both sports.** `ComparisonRows` takes the two abbreviations and a list of rows — label, the
+club's own printed number each side, and the magnitudes the bar is drawn from when the two numbers can be weighed
+against each other. Each club's number column is 46 dp, the label sits between them uppercased, and a row draws a bar
+only when both sides state a comparable number: a `8-17` or a `31:35` prints as stated and draws nothing, because a bar
+would claim a share the number does not have.
 
 A list is grouped by the sport's own unit — months for hockey, weeks for football — and each group opens with a heading
 in `titleSmall` bold.
@@ -120,10 +136,18 @@ in `titleSmall` bold.
   Never fill a gap from another league's table (the bug that printed "Red Wings" on a football page).
 - **Absence is stated, not invented.** A missing score, status, jersey number or venue prints nothing rather than a
   zero or a dash. A stated `0` is real and is printed.
-- **A game page is a stack of sections, never one wall of numbers.** Each section is its own card with a heading:
-  the quarter/period grid (crest, club, one column per period, `T`), then the scoring timeline led by the scoring club's
-  crest, then the comparison rows, then leaders and info. A comparison row is a number pair with a bar; a bar is drawn
-  only when both sides state a number, never zero-filled to fake one.
+- **A game page is a stack of sections, never one wall of numbers, and the stack is the same order in every sport:**
+  the quarter/period grid (crest, club, one column per period, `T`), then the comparison card, then the scoring
+  timeline led by the scoring club's crest, then that sport's own middle cards, then game info last. A comparison row is
+  a number pair with a bar; a bar is drawn only when both sides state a number, never zero-filled to fake one.
+- **A card carries one name across sports.** The comparison card is "Game stats" in both; the timeline is "Scoring
+  summary" in both; only the sport's own unit changes the word ("Scoring by quarter", "Scoring by period"). Two sports
+  giving one card two names teaches a reader that the pages are different products.
+- **A game page ends with the game's own facts.** The last card states the venue as building · city and the way to
+  watch, home market last and at most three networks. It is absent entirely when the feed states neither — a finished
+  game's broadcast list comes back empty, and an empty "Where to watch" row would read as a game nobody carried.
+  The card's three labels ("Game info", "Venue", "Where to watch") live in one shared string file and are never spelled
+  out in a page: a stadium is a venue in every sport, and the wording is set once for both.
 - **A club's own page names the club once.** On a club's destination inside a game detail the hero prints the nickname
   without the place, because the card heading (`Saints Player Stats`) and the pill already identify it; the game page
   itself still prints place over name for both clubs.

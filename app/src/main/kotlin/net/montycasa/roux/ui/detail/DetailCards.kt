@@ -138,6 +138,29 @@ private fun RetryLine(
     )
 }
 
+/**
+ * One label over one value, for cards that state facts rather than compare them.
+ *
+ * Shared so that a game's facts read the same wherever they are stated; hockey's game-info card drew this privately
+ * until football needed the same row.
+ */
+@Composable
+internal fun InfoRow(
+    label: String,
+    value: String,
+    tag: String? = null,
+) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp)
+            .then(tag?.let { Modifier.testTag(it) } ?: Modifier),
+    ) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = LocalRouxAccents.current.muted)
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+    }
+}
+
 @Composable
 internal fun EmptySectionLine(text: String) {
     Text(

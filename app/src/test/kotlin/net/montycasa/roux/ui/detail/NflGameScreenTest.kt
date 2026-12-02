@@ -360,6 +360,46 @@ class NflGameScreenTest {
     }
 
     @Test
+    fun theComparisonCardIsCalledGameStatsAndSitsAboveTheScoringSummary() {
+        // Hockey calls this card "Game stats" and puts it before the summary; football named it "Team stats" and put it
+        // after, so a reader who learned one page had the other backwards.
+        show()
+
+        rule.onNodeWithText("GAME STATS").assertExists()
+        rule.onAllNodesWithText("TEAM STATS").assertCountEquals(0)
+        val stats = rule.onNodeWithTag("nflGame.section.stats").getUnclippedBoundsInRoot()
+        val summary = rule.onNodeWithTag("nflGame.section.scoring").getUnclippedBoundsInRoot()
+        assertTrue("game stats should sit above the scoring summary", stats.top < summary.top)
+    }
+
+    @Test
+    fun theGameInfoCardStatesTheVenueAndCarriesTheNationalNetworkFirst() {
+        show(detail = NflGameFixtures.finalDetailWithInfo())
+
+        rule.onNodeWithTag("nflGame.section.info").assertExists()
+        rule.onNodeWithText("Venue").assertExists()
+        rule.onNodeWithText("Ford Field · Detroit").assertExists()
+        // National first, then the local listing: the order is the feed's market, not payload order.
+        rule.onNodeWithText("Prime Video · FOX").assertExists()
+    }
+
+    @Test
+    fun aGameWithNoVenueAndNoCarrierDrawsNoGameInfoCard() {
+        // A finished game's payload carries neither, so the card would be an empty frame claiming a game nobody aired.
+        show()
+
+        rule.onAllNodesWithTag("nflGame.section.info").assertCountEquals(0)
+    }
+
+    @Test
+    fun aLeaderCrestIsTwentySixPointsLikeHockeys() {
+        show()
+
+        val crest = rule.onNodeWithTag("nflGame.leaders.NO.crest").getUnclippedBoundsInRoot()
+        assertEquals(26f, (crest.bottom - crest.top).value, 0.5f)
+    }
+
+    @Test
     fun eachClubPageShowsOnlyItsOwnPlayerTables() {
         show()
 

@@ -39,6 +39,22 @@ internal data class StatRow(
     val homeValue: Int,
 )
 
+/**
+ * One comparison row for the shared card, with the magnitudes its bar is drawn from.
+ *
+ * [awayValue] and [homeValue] are null together when the two numbers cannot be weighed against each other - a `8-17`
+ * or a `31:35` prints as stated and draws no bar, because a bar would claim a share the number does not have. [tag] lets
+ * a sport name its own rows for tests without the card knowing which sport drew it.
+ */
+internal data class ComparisonRow(
+    val label: String,
+    val awayText: String,
+    val homeText: String,
+    val awayValue: Double? = null,
+    val homeValue: Double? = null,
+    val tag: String? = null,
+)
+
 /** The league's category codes, in the order the design shows them. */
 private val TEAM_STAT_LABELS =
     linkedMapOf(
@@ -57,7 +73,29 @@ internal fun GameStatsRows(
     game: Game,
     rail: GameRightRail,
 ) {
-    val rows = rail.comparisonRows()
+    ComparisonRows(
+        awayAbbrev = game.away.abbrev,
+        homeAbbrev = game.home.abbrev,
+        rows = rail.comparisonRows().map { it.asComparisonRow() },
+        awayTag = "detail.stats.away",
+        homeTag = "detail.stats.home",
+    )
+}
+
+/**
+ * The one comparison card both sports draw: the club over its own numbers, a label between them, and a bar per row.
+ *
+ * Hockey's version is the reference; football had a second implementation of the same card with its own column width
+ * and its own bar call, which is how two sports end up disagreeing about a card that is meant to look the same.
+ */
+@Composable
+internal fun ComparisonRows(
+    awayAbbrev: String,
+    homeAbbrev: String,
+    rows: List<ComparisonRow>,
+    awayTag: String,
+    homeTag: String,
+) {
     Column {
         // The numbers below are meaningless without the club they belong to, so each 46 dp column is named over its
         // own values. The abbreviations stay muted and small: the numbers remain the loudest thing in a row.
@@ -66,21 +104,21 @@ internal fun GameStatsRows(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                game.away.abbrev.uppercase(),
+                awayAbbrev.uppercase(),
                 modifier =
                     Modifier
-                        .width(46.dp)
-                        .testTag("detail.stats.away"),
+                        .width(STAT_COLUMN)
+                        .testTag(awayTag),
                 style = MaterialTheme.typography.labelSmall,
                 color = LocalRouxAccents.current.muted,
             )
             Spacer(Modifier.weight(1f))
             Text(
-                game.home.abbrev.uppercase(),
+                homeAbbrev.uppercase(),
                 modifier =
                     Modifier
-                        .width(46.dp)
-                        .testTag("detail.stats.home"),
+                        .width(STAT_COLUMN)
+                        .testTag(homeTag),
                 textAlign = TextAlign.End,
                 style = MaterialTheme.typography.labelSmall,
                 color = LocalRouxAccents.current.muted,
@@ -95,33 +133,47 @@ internal fun GameStatsRows(
             ) {
                 Text(
                     row.awayText,
-                    modifier = Modifier.width(46.dp),
+                    modifier =
+                        Modifier
+                            .width(STAT_COLUMN)
+                            .then(row.tag?.let { Modifier.testTag("$it.away") } ?: Modifier),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
                     row.label.uppercase(),
-                    modifier = Modifier.weight(1f),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .then(row.tag?.let { Modifier.testTag("$it.label") } ?: Modifier),
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.labelSmall,
                     color = LocalRouxAccents.current.muted,
                 )
                 Text(
                     row.homeText,
-                    modifier = Modifier.width(46.dp),
+                    modifier =
+                        Modifier
+                            .width(STAT_COLUMN)
+                            .then(row.tag?.let { Modifier.testTag("$it.home") } ?: Modifier),
                     textAlign = TextAlign.End,
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Bold,
                 )
             }
-            SplitBar(
-                awayValue = row.awayValue.toDouble(),
-                homeValue = row.homeValue.toDouble(),
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-            )
+            val awayValue = row.awayValue
+            val homeValue = row.homeValue
+            if (awayValue != null && homeValue != null) {
+                SplitBar(
+                    awayValue = awayValue,
+                    homeValue = homeValue,
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp)
+                            .then(row.tag?.let { Modifier.testTag("$it.bar") } ?: Modifier),
+                )
+            }
         }
     }
 }
@@ -136,6 +188,18 @@ internal fun GameStatsRows(
  * kind of number it is. A blanket integer coercion is what turned 0.56 into 56% of a bar, and turned `28/50` into
  * nothing at all.
  */
+internal fun StatRow.asComparisonRow(): ComparisonRow =
+    ComparisonRow(
+        label = label,
+        awayText = awayText,
+        homeText = homeText,
+        awayValue = awayValue.toDouble(),
+        homeValue = homeValue.toDouble(),
+    )
+
+/** The width of one club's numbers, the same on both sides because the two numbers are the thing being compared. */
+private val STAT_COLUMN = 46.dp
+
 internal fun GameRightRail.comparisonRows(): List<StatRow> {
     val byCategory = teamStats.associateBy { it.label }
     return buildList {
