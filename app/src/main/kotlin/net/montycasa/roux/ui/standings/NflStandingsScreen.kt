@@ -73,15 +73,15 @@ import kotlin.time.Instant
 /** The same touch floor the hockey table keeps: a row is a line of text, but it sits in a list a thumb scrolls. */
 private val ROW_HEIGHT = 48.dp
 
-private val RANK_WIDTH = 16.dp
+private val RANK_WIDTH = 18.dp
 
-// The gaps either side of the crest: tight, because at 360 dp every dp not spent here is a dp of the club's name.
-private val RANK_GAP = 4.dp
-private val CREST_GAP = 6.dp
+// The gaps either side of the crest, the same two hockey puts round its own: 6 dp after the rank, 8 dp before the name.
+private val RANK_GAP = 6.dp
+private val CREST_GAP = 8.dp
 
-// Smaller than the hockey table's 34 dp crest: eight statistic columns leave the club about 60 dp at 360 dp, and the artwork is
-// the part that can give.
-private val CREST_SIZE = 24.dp
+// Hockey's 34 dp. A club's crest reads the same size whatever row it sits in; the table scrolls when eight columns will not
+// fit, and shrinking the artwork was paying for that with the one thing the reader looks for first.
+private val CREST_SIZE = 34.dp
 
 private val CHIP_SHAPE = RoundedCornerShape(12.dp)
 
@@ -412,9 +412,9 @@ private fun ConferenceSwitcher(
 /** The least the club's name may have: its crest, a rank gutter and three words' worth of room. */
 private val IDENTITY_MIN = RANK_WIDTH + RANK_GAP + CREST_SIZE + CREST_GAP + 56.dp
 
-/** What a numeric column is drawn in: the same monospace the hockey table's figures use, at the card typography's floor. */
+/** What a numeric column is drawn in: the same monospace, at the same size, as the hockey table's figures. */
 @Composable
-private fun cellStyle(): TextStyle = Roux.cardTypography.shots.copy(fontFamily = FontFamily.Monospace)
+private fun cellStyle(): TextStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace)
 
 @Composable
 private fun headerStyle(): TextStyle =
@@ -469,9 +469,13 @@ internal fun measureColumns(
     return ColumnWidths(widths)
 }
 
-private const val COLUMN_AIR = 0.10f
-private const val COLUMN_GAP_DP = 2f
-private const val COLUMN_FLOOR_DP = 16f
+// Eight columns, hockey's crest and hockey's type have to share a 360 dp phone, and something has to give: at 5% air the
+// numbers still read as separate figures, which is the thing the table exists for. The club name is what gives - it
+// ellipsizes the way hockey's own table does when its five columns still do not fit, and the crest and the type stay
+// hockey's size rather than shrinking to buy a letter.
+private const val COLUMN_AIR = 0.05f
+private const val COLUMN_GAP_DP = 1f
+private const val COLUMN_FLOOR_DP = 14f
 
 // ----- Rows --------------------------------------------------------------------------------------------------------
 
@@ -532,7 +536,8 @@ private fun NflRow(
             // The club without its city, the abbreviation only when the feed names nothing else.
             row.team.shortName ?: row.team.name?.takeIf { it.isNotBlank() } ?: row.team.abbrev,
             Modifier.weight(1f),
-            style = Roux.cardTypography.clubName.copy(fontSize = 14.sp),
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -543,7 +548,13 @@ private fun NflRow(
                 Modifier.width(columns.widths[index]).testTag("nfl.standings.cell.$index"),
                 textAlign = TextAlign.End,
                 style = cellStyle(),
-                color = MaterialTheme.colorScheme.onSurface,
+                // The percentage is the column the table exists for: the one place the accent is used as type.
+                color =
+                    if (NflColumn.entries[index] == NflColumn.PCT) {
+                        Roux.accents.signature
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
+                    },
                 fontWeight = if (NflColumn.entries[index] == NflColumn.PCT) FontWeight.Bold else FontWeight.Normal,
                 maxLines = 1,
             )

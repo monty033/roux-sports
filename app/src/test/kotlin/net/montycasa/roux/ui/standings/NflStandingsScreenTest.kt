@@ -34,6 +34,7 @@ import net.montycasa.roux.domain.model.NflConference
 import net.montycasa.roux.domain.model.NflStandingTable
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.ui.reach.assertPrimaryControlsReachable
+import net.montycasa.roux.ui.scores.CREST_TAG
 import net.montycasa.roux.ui.theme.RouxTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -231,6 +232,21 @@ class NflStandingsScreenTest {
             assertTrue("$below is below the line", top("nfl.standings.row.0.$below") >= bottom(line))
         }
         rule.onAllNodesWithTag(line).assertCountEquals(1)
+    }
+
+    @Test
+    fun aClubRowIsDrawnAtTheSameSizesAsHockeys() {
+        launch(conference(NflStandingsTab.Conference, NflConference.NFC))
+
+        // The crest is hockey's 34 dp and the rank gutter its 18 dp: a reader who learned one standings page should be
+        // able to read the other without re-measuring anything. Football had shrunk both to buy room for its eighth
+        // column, and it is the table that should give, not the artwork.
+        val crest = rule.onAllNodesWithTag(CREST_TAG, useUnmergedTree = true)[0].getUnclippedBoundsInRoot()
+        assertEquals(34f, (crest.bottom - crest.top).value, 0.5f)
+        assertEquals(34f, (crest.right - crest.left).value, 0.5f)
+
+        val rank = ranks()[0].getUnclippedBoundsInRoot()
+        assertEquals(18f, (rank.right - rank.left).value, 0.5f)
     }
 
     @Test
