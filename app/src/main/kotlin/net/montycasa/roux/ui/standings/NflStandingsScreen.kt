@@ -162,7 +162,7 @@ fun NflStandingsScreen(
      * What a tab draws from what has already been read, so a page can be slid into view before it is selected. The
      * state only carries the selected tab's tables.
      */
-    tablesForTab: (NflStandingsTab) -> List<NflStandingTable>,
+    tablesForTab: (NflStandingsTab, NflConference) -> List<NflStandingTable>,
     modifier: Modifier = Modifier,
     onTeamClick: (TeamKey) -> Unit = {},
     /**
@@ -208,14 +208,23 @@ fun NflStandingsScreen(
                 ),
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) { page ->
-            val tabsPage = pages[page].tab
-            // A neighbouring page draws what has already been read; the selected one also owns the loading, failure
-            // and refresh furniture, which is why only it carries the tags the suite queries.
+            val pageTab = pages[page].tab
+            val pageConference = pages[page].conference ?: state.conference
+            // A neighbouring page draws what has already been read, in its own conference as well as its own tab - a page
+            // that borrowed the selected conference would show the outgoing table until the gesture settled and then
+            // repaint, which is the flicker a swipe must not have. The selected page also owns the loading, failure and
+            // refresh furniture, which is why only it carries the tags the suite queries.
             val pageState =
-                if (tabsPage == state.tab) {
+                if (page == selectedPage) {
                     state
                 } else {
-                    state.copy(tab = tabsPage, tables = tablesForTab(tabsPage), loading = false, error = null)
+                    state.copy(
+                        tab = pageTab,
+                        conference = pageConference,
+                        tables = tablesForTab(pageTab, pageConference),
+                        loading = false,
+                        error = null,
+                    )
                 }
             Box(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 val columns = rememberColumnWidths(pageState.tables)

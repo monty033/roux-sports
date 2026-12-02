@@ -73,11 +73,16 @@ class NflStandingsViewModel(
     /**
      * What a tab would draw from the tables already read, without selecting it.
      *
-     * The page slides three tabs sideways, so the two it is not showing still have to draw while the gesture is in
-     * flight. Reading a tab is free once it has arrived - the same cache [selectTab] switches from - so this answers
-     * from that cache and asks for nothing.
+     * The page slides its neighbours sideways, so the pages it is not showing still have to draw while the gesture is in
+     * flight - and the conference is part of what a page is. Answering with the selected conference's rows is what made
+     * the incoming page draw the outgoing one's table for a moment and then repaint: the page was correct, its data was
+     * the neighbour's. Reading a page is free once it has arrived - the same cache [selectTab] switches from - so this
+     * answers from that cache and asks for nothing.
      */
-    fun tablesFor(tab: NflStandingsTab): List<NflStandingTable> = shown(mutableState.value.copy(tab = tab)).tables
+    fun tablesFor(
+        tab: NflStandingsTab,
+        conference: NflConference,
+    ): List<NflStandingTable> = shown(mutableState.value.copy(tab = tab, conference = conference)).tables
 
     fun selectTab(tab: NflStandingsTab) {
         mutableState.update { shown(it.copy(tab = tab)) }

@@ -48,6 +48,37 @@ class NflStandingsViewModelTest {
     }
 
     @Test
+    fun aNeighbourPageIsAnsweredInItsOwnConference() =
+        runTest {
+            val repo = FakeNflStandings()
+            val vm = model(repo)
+            runCurrent()
+            // Read both conferences' divisions, then sit on AFC: the NFC page is still the one being slid in.
+            vm.selectConference(NflConference.NFC)
+            runCurrent()
+            vm.selectConference(NflConference.AFC)
+            runCurrent()
+
+            val selected =
+                vm.uiState.value.tables
+                    .flatMap { it.rows }
+                    .map { it.team.abbrev }
+                    .toSet()
+            val neighbour =
+                vm
+                    .tablesFor(NflStandingsTab.Division, NflConference.NFC)
+                    .flatMap { it.rows }
+                    .map { it.team.abbrev }
+                    .toSet()
+
+            assertEquals(NflConference.AFC, vm.uiState.value.conference)
+            assertTrue("the AFC page draws something", selected.isNotEmpty())
+            assertTrue("the NFC page draws something", neighbour.isNotEmpty())
+            // The flicker was this: the incoming page was answered with the outgoing conference's clubs.
+            assertEquals(emptySet<String>(), selected intersect neighbour)
+        }
+
+    @Test
     fun theConferencesLoadOnceAndTheOpeningConferencesDivisionsWithThem() =
         runTest {
             val repo = FakeNflStandings()

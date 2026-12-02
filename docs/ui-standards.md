@@ -103,6 +103,11 @@ between figures is not negotiable — squashing eight columns into a 360 dp phon
 with more columns scrolls rather than squeezes. The frozen half is also the gesture half: a horizontal drag that starts
 on the club turns the page, and only a drag that starts on the figures scrolls them.
 
+**A page slid in is drawn in its own right.** A neighbouring page is composed while the gesture is in flight, so it must
+answer in its own tab *and* its own conference from what has already been read. A page that borrows the selected
+conference draws the outgoing table and then repaints - a flicker the eye reads as a bug even though both screens are
+correct on their own.
+
 **A standings pager walks one axis, and the conference is on it.** Every (mode, conference) pair is a page, in mode order,
 with the league last: division for each conference, conference for each, then league. Swiping at the conference table moves
 AFC to NFC; the strips are shortcuts across the same list, never a second axis, so no choice is reachable by tap alone.

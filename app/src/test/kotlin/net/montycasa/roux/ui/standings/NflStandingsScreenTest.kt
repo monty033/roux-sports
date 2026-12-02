@@ -4,6 +4,7 @@ package net.montycasa.roux.ui.standings
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -346,6 +347,23 @@ class NflStandingsScreenTest {
         // strips follow it.
         assertEquals(listOf(NflConference.NFC, NflConference.AFC), conferences)
         assertEquals(listOf(NflStandingsTab.Conference), tabs)
+    }
+
+    @Test
+    fun theIncomingConferenceIsDrawnBeforeTheGestureSettles() {
+        launchLive(NflStandingsTab.Division, startingConference = NflConference.AFC)
+
+        // Half a drag, held. Nothing has settled and no callback has fired, yet the page being slid in has to be drawing
+        // its own conference already: answering it with the outgoing one is the flicker - the old table, then a repaint.
+        rule.onRoot().performTouchInput {
+            down(Offset(left + 140f, centerY))
+            moveBy(Offset(-140f, 0f))
+        }
+        rule.waitForIdle()
+
+        val giants = rule.onAllNodesWithText("Giants", useUnmergedTree = true).fetchSemanticsNodes()
+        rule.onRoot().performTouchInput { cancel() }
+        assertTrue("the incoming NFC page must draw its own clubs mid-gesture, found ${giants.size}", giants.isNotEmpty())
     }
 
     @Test
