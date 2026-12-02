@@ -41,6 +41,7 @@ import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.model.resultFor
 import net.montycasa.roux.ui.common.LoadFailure
 import net.montycasa.roux.ui.common.SubNavigationRow
+import net.montycasa.roux.ui.common.ordinal
 import net.montycasa.roux.ui.nav.NavSwipe
 import net.montycasa.roux.ui.theme.Roux
 import java.time.LocalDate
@@ -90,7 +91,9 @@ fun NflTeamPageScreen(
             name = name,
             record = state.record.orEmpty(),
             detail = season?.seasonYear?.toString(),
-            places = emptyList(),
+            // Hockey's header says where the club stands; football's now says the one standing it can state - its place
+            // among its conference, counted in the order a football conference is read.
+            places = places(state),
             onBack = onBack,
             tagPrefix = "nflTeam",
             navTitle = name,
@@ -451,6 +454,20 @@ private fun net.montycasa.roux.domain.model.ClubGame.ownScore(teamKey: TeamKey):
 
 private fun net.montycasa.roux.domain.model.ClubGame.opponentScore(teamKey: TeamKey): Int =
     (if (home.key == teamKey) awayScore else homeScore) ?: 0
+
+/**
+ * The line under the club's record: its place among its conference, counted in seed order because that is the order a
+ * football conference is read in. Before the tables arrive there is nothing to say, and the header prints nothing
+ * rather than a placeholder - the same rule the rest of the page follows.
+ */
+@Composable
+private fun places(state: NflTeamPageUiState): List<String> {
+    val conference = state.conference ?: return emptyList()
+    val place = state.conferencePlace ?: return emptyList()
+    // Blanks keep the slots their names: football states no division or league place here, so the conference line
+    // holds the conference slot and keeps its tag rather than sliding into the division one.
+    return listOf("", stringResource(R.string.nfl_team_place_conference, ordinal(place), conference.name), "")
+}
 
 private val WEEK_WIDTH = 72.dp
 

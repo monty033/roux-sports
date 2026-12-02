@@ -14,6 +14,7 @@ import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.FootballResult
 import net.montycasa.roux.domain.model.NflClubRoster
 import net.montycasa.roux.domain.model.NflClubSchedule
+import net.montycasa.roux.domain.model.NflConference
 import net.montycasa.roux.domain.model.NflStandingTable
 import net.montycasa.roux.domain.model.NflTeamStatistics
 import net.montycasa.roux.domain.model.TeamKey
@@ -24,6 +25,9 @@ import net.montycasa.roux.domain.repo.NflClubRosterRepository
 import net.montycasa.roux.domain.repo.NflClubScheduleRepository
 import net.montycasa.roux.domain.repo.NflClubStatisticsRepository
 import net.montycasa.roux.domain.repo.NflStandingsRepository
+import net.montycasa.roux.ui.standings.conferenceOf
+import net.montycasa.roux.ui.standings.conferenceTable
+import net.montycasa.roux.ui.standings.seedOrder
 
 /**
  * A football club's page.
@@ -57,6 +61,25 @@ data class NflTeamPageUiState(
     /** The club's ranks, or null when the club is not in the tables (or they have not arrived). */
     val ranking: NflLeagueRanking?
         get() = standings?.data?.let { NflLeagueRanking.of(it, teamKey) }
+
+    /** The conference whose table states this club, so the header can say which race the place is in. */
+    val conference: NflConference?
+        get() = standings?.data?.let { conferenceOf(it, teamKey) }
+
+    /**
+     * The club's place among its conference, counted in playoff-seed order because that is the order a football
+     * conference is read in (the feed ranks its conference table by record, which disagrees with the seeds whenever a
+     * division leader is worse than a wild card). Null until the tables arrive, and null when they do not state the
+     * club - a place the feed never stated is not printed as one.
+     */
+    val conferencePlace: Int?
+        get() {
+            val conference = conference ?: return null
+            val tables = standings?.data ?: return null
+            val rows = conferenceTable(tables, conference)?.rows ?: return null
+            val position = seedOrder(rows).indexOfFirst { it.team.key == teamKey }
+            return if (position < 0) null else position + 1
+        }
 
     /** `8-1-0`, the way football writes it: the tie is printed even when it is zero. Null until a game is final. */
     val record: String? by lazy {

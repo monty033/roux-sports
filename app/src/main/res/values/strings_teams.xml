@@ -46,6 +46,8 @@
     <string name="teams_alerts_prompt_enable">Turn on</string>
     <string name="teams_alerts_prompt_later">Not now</string>
     <string name="nfl_team_back">Back</string>
+    <!-- The club's place among its conference, the line hockey's header carries as "1st in Atlantic". -->
+    <string name="nfl_team_place_conference">%1$s in the %2$s</string>
     <string name="nfl_team_loading">Loading the season…</string>
     <string name="nfl_team_failed">The schedule could not be loaded.</string>
     <string name="nfl_team_week">Week %1$d</string>

@@ -172,6 +172,10 @@ in `titleSmall` bold.
 - **A scoreboard names its clubs; a table may code them.** The hero row of a game page prints the club's place over its
   name ("BUFFALO" over "Bills"), never its three-letter code, and never a truncated name. A code belongs in a column
   heading or a dense row where a reader is comparing numbers, not where the page introduces the two clubs.
+- **A club's header states the club's standing.** Under the record the header prints where the club stands in its
+  competition, in the client's own vocabulary for that competition ("1st in the AFC", "2nd in Atlantic"), counted in the
+  order the sport reads its table — playoff-seed order in football, not the record order the feed writes. A standing the
+  tables do not state is not printed at all; the season year or points total stays beside the record as its accent.
 - **A player's page is tabs, not a scroll.** A player page is a header and a pager of tabs — season, game log, then who
   he is — with the tab bar under the pager and its selection following the drag, so one swipe moves one tab. A
   sport that has no season-by-season career on its feed shows no career tab rather than an empty one. Identity facts
