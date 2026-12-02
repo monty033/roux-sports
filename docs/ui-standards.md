@@ -146,6 +146,8 @@ in `titleSmall` bold.
 - **A game page ends with the game's own facts.** The last card states the venue as building · city and the way to
   watch, home market last and at most three networks. It is absent entirely when the feed states neither — a finished
   game's broadcast list comes back empty, and an empty "Where to watch" row would read as a game nobody carried.
+  The card's three labels ("Game info", "Venue", "Where to watch") live in one shared string file and are never spelled
+  out in a page: a stadium is a venue in every sport, and the wording is set once for both.
 - **A club's own page names the club once.** On a club's destination inside a game detail the hero prints the nickname
   without the place, because the card heading (`Saints Player Stats`) and the pill already identify it; the game page
   itself still prints place over name for both clubs.

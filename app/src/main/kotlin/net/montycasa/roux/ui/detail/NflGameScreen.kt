@@ -649,7 +649,7 @@ private fun TeamStats(detail: NflGameDetail) {
 @Composable
 private fun GameInfoCard(detail: NflGameDetail) {
     SectionCard(
-        title = stringResource(R.string.nfl_game_info_title),
+        title = stringResource(R.string.game_info_title),
         tag = "nflGame.section.info",
         loadable = Loadable(detail.info, Freshness.Fresh, null),
         failureLabel = "",
@@ -657,7 +657,7 @@ private fun GameInfoCard(detail: NflGameDetail) {
         val venue = listOfNotNull(info.venueName, info.venueCity).joinToString(" · ")
         if (venue.isNotEmpty()) {
             InfoRow(
-                label = stringResource(R.string.nfl_game_info_venue),
+                label = stringResource(R.string.game_info_venue),
                 value = venue,
                 tag = "nflGame.info.venue",
             )
@@ -670,7 +670,7 @@ private fun GameInfoCard(detail: NflGameDetail) {
                 .take(3)
         if (networks.isNotEmpty()) {
             InfoRow(
-                label = stringResource(R.string.nfl_game_info_watch),
+                label = stringResource(R.string.game_info_watch),
                 value = networks.joinToString(" · "),
                 tag = "nflGame.info.watch",
             )

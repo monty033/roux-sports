@@ -377,6 +377,7 @@ class NflGameScreenTest {
         show(detail = NflGameFixtures.finalDetailWithInfo())
 
         rule.onNodeWithTag("nflGame.section.info").assertExists()
+        rule.onNodeWithText("Venue").assertExists()
         rule.onNodeWithText("Ford Field · Detroit").assertExists()
         // National first, then the local listing: the order is the feed's market, not payload order.
         rule.onNodeWithText("Prime Video · FOX").assertExists()

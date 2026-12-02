@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import net.montycasa.roux.R
 import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.GameDetail
 import net.montycasa.roux.domain.model.GameLanding
@@ -142,20 +144,23 @@ internal fun GameDestination(
     }
 
     SectionCard(
-        title = "Game info",
+        title = stringResource(R.string.game_info_title),
         tag = "detail.section.info",
         loadable = detail.landing,
-        failureLabel = "Game info could not be loaded",
+        failureLabel = stringResource(R.string.game_info_failure),
         inlineRetry = true,
         onRetry = onRetry,
         hideWhenEmpty = { it.venue == null && it.broadcasts.isEmpty() },
     ) { landing ->
         landing.venue?.let { venue ->
-            InfoRow("Arena", listOfNotNull(venue.name, venue.city).joinToString(" · "))
+            InfoRow(
+                label = stringResource(R.string.game_info_venue),
+                value = listOfNotNull(venue.name, venue.city).joinToString(" · "),
+            )
         }
         if (landing.broadcasts.isNotEmpty()) {
             InfoRow(
-                "Where to watch",
+                stringResource(R.string.game_info_watch),
                 landing.broadcasts
                     .groupBy { it.country }
                     .map { (country, broadcasts) ->

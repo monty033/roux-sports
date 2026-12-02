@@ -92,6 +92,8 @@ class GameDetailScreenTest {
             ),
         )
         compose.onNodeWithText("Centre Bell · Montreal").assert(hasAnyAncestor(hasTestTag("detail.section.info")))
+        // The label is shared with football, so it must read the same on both pages.
+        compose.onNodeWithText("Venue").assert(hasAnyAncestor(hasTestTag("detail.section.info")))
         val tops =
             listOf("scoring", "stats", "stars", "info").map {
                 compose
@@ -161,7 +163,7 @@ class GameDetailScreenTest {
                     .Broadcast("NHLN", "US", "N")
         show(fullDetail.copy(landing = fullDetail.landing.copy(data = GameLanding(broadcasts = broadcasts))))
         compose.onNodeWithText("CA: TVAS · TSN2 · RDS\nUS: NHLN").assertExists()
-        compose.onNodeWithText("Arena").assertDoesNotExist()
+        compose.onNodeWithText("Venue").assertDoesNotExist()
     }
 
     @Test

@@ -7,10 +7,6 @@
     <string name="nfl_game_scoring_title">Scoring by quarter</string>
     <string name="nfl_game_scoring_summary_title">Scoring summary</string>
     <string name="nfl_game_stats_title">Game stats</string>
-    <string name="nfl_game_info_title">Game info</string>
-    <!-- Hockey states these two labels; football prints the same words so the card reads the same on both sides. -->
-    <string name="nfl_game_info_venue">Arena</string>
-    <string name="nfl_game_info_watch">Where to watch</string>
     <string name="nfl_game_leaders_title">Leaders</string>
     <string name="nfl_game_quarter">Q%1$d</string>
     <string name="nfl_game_overtime">OT</string>
