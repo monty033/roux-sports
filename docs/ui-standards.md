@@ -172,6 +172,11 @@ in `titleSmall` bold.
 - **A scoreboard names its clubs; a table may code them.** The hero row of a game page prints the club's place over its
   name ("BUFFALO" over "Bills"), never its three-letter code, and never a truncated name. A code belongs in a column
   heading or a dense row where a reader is comparing numbers, not where the page introduces the two clubs.
+- **A player's page is tabs, not a scroll.** A player page is a header and a pager of tabs — season, game log, then who
+  he is — with the tab bar under the pager and its selection following the drag, so one swipe moves one tab. A
+  sport that has no season-by-season career on its feed shows no career tab rather than an empty one. Identity facts
+  (position, number, height, weight, age, college, experience) belong in the info tab's rows, not as a paragraph under
+  the name: the header names the player, the info card describes him.
 - **Wording is one dialect:** American spellings ("color", "center", "favorites"); "vs" and "at" for home and away;
   scores larger number first only when the winner's score is being read (`W 36–31`, never `31–36` for the winner).
 

@@ -2,6 +2,8 @@
 
 package net.montycasa.roux.ui.player
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -15,6 +17,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -22,6 +27,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
 import net.montycasa.roux.R
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.Loadable
@@ -43,7 +50,10 @@ import net.montycasa.roux.domain.model.NflPlayerProfile
 import net.montycasa.roux.domain.model.NflSeasonStat
 import net.montycasa.roux.domain.model.newestFirst
 import net.montycasa.roux.ui.common.RetryButton
+import net.montycasa.roux.ui.common.SubNavigationRow
+import net.montycasa.roux.ui.detail.InfoRow
 import net.montycasa.roux.ui.detail.SectionCard
+import net.montycasa.roux.ui.nav.NavSwipe
 import net.montycasa.roux.ui.theme.LocalRouxAccents
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -51,6 +61,9 @@ import java.time.format.DateTimeParseException
 import java.util.Locale
 
 private val HEADSHOT_SIZE = 112.dp
+
+/** The same settle the club and game pages use, so the screens feel like one app. */
+private const val TAB_SETTLE_MILLIS = 250
 private val LOG_LABEL_WIDTH = 138.dp
 private val LOG_COLUMN_WIDTH = 58.dp
 private val LOG_ROW_HEIGHT = 44.dp
@@ -127,6 +140,19 @@ private fun PlayerBackRow(onBack: () -> Unit) {
     }
 }
 
+/** The player page's tabs: the season he is playing, the games it is made of, then who he is. */
+internal enum class NflPlayerTab {
+    Season,
+    GameLog,
+    Info,
+}
+
+/**
+ * The player's page under his header: three tabs in a pager, so a swipe moves one tab at a time and the bar follows the
+ * drag - the shape hockey's player page has had all along. Football has no season-by-season career on its feed, so the
+ * career tab hockey shows has no counterpart here; the identity facts that used to sit under his name in one paragraph
+ * are the Info tab's rows instead, which is where hockey keeps them.
+ */
 @Composable
 private fun PlayerBody(
     profile: NflPlayerProfile,
@@ -134,16 +160,89 @@ private fun PlayerBody(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp),
-    ) {
+    val pager = rememberPagerState { NflPlayerTab.entries.size }
+    val scope = rememberCoroutineScope()
+    // During a swipe the bar follows the page the pager is heading to, not the one it is leaving.
+    val shown = NflPlayerTab.entries[if (pager.isScrollInProgress) pager.targetPage else pager.currentPage]
+    Column(modifier.fillMaxWidth()) {
         PlayerHeader(profile = profile)
-        SeasonSummary(profile = profile)
-        GameLogCard(gameLog = gameLog, onRetry = onRetry)
-        Spacer(Modifier.height(16.dp))
+        HorizontalPager(
+            state = pager,
+            // Off, horizontal drags belong to the pager; on, the shell's pager would claim them instead.
+            userScrollEnabled = !NavSwipe.TURNS_PAGES,
+            // The neighbouring tab is composed ahead of the drag, so a swipe reveals a finished page, not an empty one.
+            beyondViewportPageCount = 1,
+            flingBehavior =
+                PagerDefaults.flingBehavior(
+                    state = pager,
+                    snapAnimationSpec = tween(durationMillis = TAB_SETTLE_MILLIS, easing = FastOutSlowInEasing),
+                ),
+            modifier = Modifier.weight(1f).fillMaxWidth().testTag("nflPlayer.pager"),
+        ) { page ->
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
+            ) {
+                when (NflPlayerTab.entries[page]) {
+                    NflPlayerTab.Season -> {
+                        SeasonSummary(profile = profile)
+                    }
+
+                    NflPlayerTab.GameLog -> {
+                        GameLogCard(gameLog = gameLog, onRetry = onRetry)
+                    }
+
+                    NflPlayerTab.Info -> {
+                        InfoCard(profile = profile)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+        SubNavigationRow(
+            entries = NflPlayerTab.entries,
+            selected = shown,
+            onSelect = { tab -> scope.launch { pager.animateScrollToPage(tab.ordinal) } },
+            tagPrefix = "nflPlayer.tab",
+            wrapLabels = true,
+            // 8 dp above the bar keeps a scrolled row cut off at the pager's edge 8 dp clear of it, as hockey's does.
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+            label = { tab ->
+                stringResource(
+                    when (tab) {
+                        NflPlayerTab.Season -> R.string.nfl_player_tab_season
+                        NflPlayerTab.GameLog -> R.string.nfl_player_tab_gamelog
+                        NflPlayerTab.Info -> R.string.nfl_player_tab_info
+                    },
+                )
+            },
+        )
+    }
+}
+
+/** Who he is, one stated fact per row: a fact the feed did not send is not drawn as a blank row. */
+@Composable
+private fun InfoCard(profile: NflPlayerProfile) {
+    SectionCard(
+        title = stringResource(R.string.nfl_player_info),
+        tag = "nflPlayer.info",
+        loadable = Loadable(profile, Freshness.Fresh, null),
+        failureLabel = "",
+    ) {
+        val position = profile.positionName ?: profile.positionAbbreviation
+        position?.let { InfoRow(stringResource(R.string.nfl_player_position), it, tag = "nflPlayer.info.position") }
+        profile.jersey?.let { InfoRow(stringResource(R.string.nfl_player_jersey), it, tag = "nflPlayer.info.jersey") }
+        profile.heightText?.let { InfoRow(stringResource(R.string.nfl_player_height), it, tag = "nflPlayer.info.height") }
+        profile.weightText?.let { InfoRow(stringResource(R.string.nfl_player_weight), it, tag = "nflPlayer.info.weight") }
+        profile.age?.let {
+            InfoRow(stringResource(R.string.nfl_player_age_label), it.toString(), tag = "nflPlayer.info.age")
+        }
+        profile.college?.let { InfoRow(stringResource(R.string.nfl_player_college), it, tag = "nflPlayer.info.college") }
+        profile.experienceText?.let {
+            InfoRow(stringResource(R.string.nfl_player_experience), it, tag = "nflPlayer.info.experience")
+        }
     }
 }
 
@@ -195,24 +294,8 @@ private fun PlayerHeader(profile: NflPlayerProfile) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        // Only the facts the feed stated; a missing one leaves no separator behind and no placeholder.
-        val facts =
-            listOfNotNull(
-                profile.heightText,
-                profile.weightText,
-                profile.age?.let { stringResource(R.string.nfl_player_age, it) },
-                profile.college,
-                profile.experienceText,
-            )
-        if (facts.isNotEmpty()) {
-            Text(
-                facts.joinToString(stringResource(R.string.nfl_player_separator)),
-                modifier = Modifier.padding(top = 2.dp).testTag("nflPlayer.facts"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        }
+        // Height, weight, age, college and experience are the Info tab's rows: the header names the player, the way
+        // hockey's does, rather than carrying a paragraph under his name.
     }
 }
 
