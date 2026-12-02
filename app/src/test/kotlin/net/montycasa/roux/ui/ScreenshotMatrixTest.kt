@@ -34,6 +34,8 @@ import net.montycasa.roux.ui.common.LocalLeagueCrestArtwork
 import net.montycasa.roux.ui.detail.NflGameFixtures
 import net.montycasa.roux.ui.detail.NflGameScreen
 import net.montycasa.roux.ui.detail.NflGameUiState
+import net.montycasa.roux.ui.player.NflPlayerFixtures
+import net.montycasa.roux.ui.player.NflPlayerScreen
 import net.montycasa.roux.ui.scores.LocalTeamLogoArtwork
 import net.montycasa.roux.ui.scores.ScoresScreen
 import net.montycasa.roux.ui.scores.ScoresUiState
@@ -541,6 +543,40 @@ class ScreenshotMatrixTest {
             rule.runOnIdle { dark.value = isDark }
             rule.waitForIdle()
             rule.onRoot().captureRoboImage("src/test/screenshots/matrix/nfl-team-roster-$theme.png")
+        }
+    }
+
+    /**
+     * The football player page, which had no photograph at all: its season tab and its info tab, the two tabs the roster
+     * leads to. Hockey's player page has been photographed since it was built; football's now is too.
+     */
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h780dp-mdpi")
+    fun theFootballPlayerPageInBothThemes() {
+        val state = NflPlayerFixtures.goff()
+        val dark = mutableStateOf(false)
+        rule.setContent {
+            RouxTheme(dark = dark.value) {
+                CompositionLocalProvider(LocalTeamLogoArtwork provides false) {
+                    NflPlayerScreen(state = state, onBack = {}, onRetry = {})
+                }
+            }
+        }
+        listOf(false, true).forEach { isDark ->
+            val theme = if (isDark) "dark" else "light"
+            rule.runOnIdle { dark.value = isDark }
+            rule.waitForIdle()
+            rule.onRoot().captureRoboImage("src/test/screenshots/matrix/nfl-player-season-$theme.png")
+        }
+        // The click action, not a touch: a ripple's frames run on the wall clock and would differ between runs.
+        rule.onNodeWithTag("nflPlayer.tab.Info").performSemanticsAction(SemanticsActions.OnClick)
+        rule.mainClock.advanceTimeBy(animationSettleMillis)
+        rule.waitForIdle()
+        listOf(false, true).forEach { isDark ->
+            val theme = if (isDark) "dark" else "light"
+            rule.runOnIdle { dark.value = isDark }
+            rule.waitForIdle()
+            rule.onRoot().captureRoboImage("src/test/screenshots/matrix/nfl-player-info-$theme.png")
         }
     }
 
