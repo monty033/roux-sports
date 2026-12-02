@@ -4,6 +4,7 @@ package net.montycasa.roux.ui.standings
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -34,6 +35,7 @@ import net.montycasa.roux.domain.model.NflConference
 import net.montycasa.roux.domain.model.NflStandingTable
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.ui.reach.assertPrimaryControlsReachable
+import net.montycasa.roux.ui.scores.CREST_TAG
 import net.montycasa.roux.ui.theme.RouxTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -234,6 +236,21 @@ class NflStandingsScreenTest {
     }
 
     @Test
+    fun aClubRowIsDrawnAtTheSameSizesAsHockeys() {
+        launch(conference(NflStandingsTab.Conference, NflConference.NFC))
+
+        // The crest is hockey's 34 dp and the rank gutter its 18 dp: a reader who learned one standings page should be
+        // able to read the other without re-measuring anything. Football had shrunk both to buy room for its eighth
+        // column, and it is the table that should give, not the artwork.
+        val crest = rule.onAllNodesWithTag(CREST_TAG, useUnmergedTree = true)[0].getUnclippedBoundsInRoot()
+        assertEquals(34f, (crest.bottom - crest.top).value, 0.5f)
+        assertEquals(34f, (crest.right - crest.left).value, 0.5f)
+
+        val rank = ranks()[0].getUnclippedBoundsInRoot()
+        assertEquals(18f, (rank.right - rank.left).value, 0.5f)
+    }
+
+    @Test
     fun theAfcPlayoffLineSitsBetweenClevelandAndNewEngland() {
         launch(conference(NflStandingsTab.Conference, NflConference.AFC))
 
@@ -291,8 +308,11 @@ class NflStandingsScreenTest {
     }
 
     /** A page whose selection really moves, as the view model's does, so a swipe can be followed by another. */
-    private fun launchLive(tab: NflStandingsTab) {
-        shown.value = conference(tab)
+    private fun launchLive(
+        tab: NflStandingsTab,
+        startingConference: NflConference = NflConference.AFC,
+    ) {
+        shown.value = conference(tab, startingConference)
         rule.setContent {
             RouxTheme {
                 NflStandingsFixtures.Page(
@@ -301,7 +321,10 @@ class NflStandingsScreenTest {
                         tabs += it
                         shown.value = conference(it, shown.value.conference)
                     },
-                    onSelectConference = { conferences += it },
+                    onSelectConference = {
+                        conferences += it
+                        shown.value = shown.value.copy(conference = it)
+                    },
                     onTeamClick = { opened += it },
                 )
             }
@@ -310,30 +333,64 @@ class NflStandingsScreenTest {
     }
 
     @Test
-    fun aSwipeWalksTheTabsAsItWalksHockeysPages() {
+    fun aSwipeWalksOneAxisThatIncludesTheConference() {
         launchLive(NflStandingsTab.Division)
 
-        // Division -> Conference -> League, one list walked in order, the way hockey's standings pager walks its pages.
+        // Division-AFC -> Division-NFC -> Conference-AFC -> ...: one list walked in order, the way hockey's standings
+        // pager walks its pages, so the conference is something a swipe reaches rather than a strip it can never leave.
         rule.onRoot().performTouchInput { swipeLeft() }
         rule.waitForIdle()
         rule.onRoot().performTouchInput { swipeLeft() }
         rule.waitForIdle()
 
-        assertEquals(listOf(NflStandingsTab.Conference, NflStandingsTab.League), tabs)
+        // Division-AFC -> Division-NFC -> Conference-AFC: the axis crosses the conference and then the mode, and both
+        // strips follow it.
+        assertEquals(listOf(NflConference.NFC, NflConference.AFC), conferences)
+        assertEquals(listOf(NflStandingsTab.Conference), tabs)
+    }
+
+    @Test
+    fun theIncomingConferenceIsDrawnBeforeTheGestureSettles() {
+        launchLive(NflStandingsTab.Division, startingConference = NflConference.AFC)
+
+        // Half a drag, held. Nothing has settled and no callback has fired, yet the page being slid in has to be drawing
+        // its own conference already: answering it with the outgoing one is the flicker - the old table, then a repaint.
+        rule.onRoot().performTouchInput {
+            down(Offset(left + 140f, centerY))
+            moveBy(Offset(-140f, 0f))
+        }
+        rule.waitForIdle()
+
+        val giants = rule.onAllNodesWithText("Giants", useUnmergedTree = true).fetchSemanticsNodes()
+        rule.onRoot().performTouchInput { cancel() }
+        assertTrue("the incoming NFC page must draw its own clubs mid-gesture, found ${giants.size}", giants.isNotEmpty())
+    }
+
+    @Test
+    fun aSwipeOnTheConferenceTableMovesAfcToNfc() {
+        launchLive(NflStandingsTab.Conference, startingConference = NflConference.AFC)
+
+        // The complaint this answers: the conference strip was the one choice a swipe could not make.
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+
+        assertEquals(listOf(NflConference.NFC), conferences)
+        assertEquals(emptyList<NflStandingsTab>(), tabs)
     }
 
     @Test
     fun aShortSwipeTurnsThePageAsItDoesOnHockey() {
         launchLive(NflStandingsTab.Division)
 
-        // A third of the screen, not the whole width: the table only competes for horizontal drags when it actually
-        // has to scroll sideways, so a swipe as short as the hockey page accepts must turn this page too.
+        // A drag on the club, not on the figures: the club is the frozen half, so it belongs to the pager, and a swipe
+        // as short as the hockey page accepts must turn this page even though the figures can now scroll.
         rule.onRoot().performTouchInput {
-            swipeLeft(startX = right - 20f, endX = right - 140f, durationMillis = 100)
+            swipeLeft(startX = left + 140f, endX = left + 20f, durationMillis = 100)
         }
         rule.waitForIdle()
 
-        assertEquals(listOf(NflStandingsTab.Conference), tabs)
+        // Division-AFC -> Division-NFC: the conference is the next page on the axis.
+        assertEquals(listOf(NflConference.NFC), conferences)
     }
 
     @Test
@@ -360,47 +417,46 @@ class NflStandingsScreenTest {
     }
 
     @Test
-    fun eightColumnsFitA360DpPhoneWithoutSideways() {
+    fun theFiguresScrollBehindTheClubAt360() {
         launch(conference(NflStandingsTab.League))
 
-        val widths =
-            Columns.map { name ->
-                name to
-                    rule
-                        .onNodeWithTag("nfl.standings.col.$name")
-                        .getUnclippedBoundsInRoot()
-                        .width.value
-            }
-        val table = rule.onNodeWithTag("nfl.standings.scroll").fetchSemanticsNode()
-        val travel =
-            table.config
-                .getOrNull(SemanticsProperties.HorizontalScrollAxisRange)
-                ?.maxValue
-                ?.invoke() ?: 0f
-        val team =
-            rule
-                .onAllNodesWithText("Bills", useUnmergedTree = true)[0]
-                .fetchSemanticsNode()
-                .size.width / rule.density.density
-        println("MEASURED 360 dp: columns=$widths sum=${widths.sumOf { it.second.toDouble() }} travel=$travel px, first club name=$team dp")
-        assertEquals("the table slides sideways by $travel px at 360 dp", 0f, travel, 0.5f)
+        // Eight columns at hockey's spacing do not fit a 360 dp phone, and the cushion between them is what keeps eight
+        // monospace figures readable, so the figures scroll. The club does not: rank, crest and name are the frozen half,
+        // which is also the half a swipe turns the page on.
+        val travel = figuresTravel()
+        println("MEASURED 360 dp: figures travel=$travel px")
+        assertTrue("the eight figures must have somewhere to scroll, travel=$travel", travel > 0f)
+
+        val rank = { rule.onAllNodesWithTag("nfl.standings.rank", useUnmergedTree = true)[0].getUnclippedBoundsInRoot() }
+        val firstCell = { rule.onAllNodesWithTag("nfl.standings.cell.0", useUnmergedTree = true)[0].getUnclippedBoundsInRoot() }
+        val rankBefore = rank().left
+        val cellBefore = firstCell().left
+
+        rule.onNodeWithTag("nfl.standings.figures").performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+
+        assertEquals("the club column stays where it was", rankBefore, rank().left)
+        assertTrue("the figures moved instead: $cellBefore -> ${firstCell().left}", firstCell().left < cellBefore)
     }
 
     @Test
-    fun atDoubleTypeTheTableSlidesAsOnePieceRatherThanClippingFigures() {
+    fun atDoubleTypeTheFiguresScrollAndTheClubStaysPut() {
         launch(conference(NflStandingsTab.League), fontScale = 2f)
 
-        val table = rule.onNodeWithTag("nfl.standings.scroll").fetchSemanticsNode()
-        val travel =
-            table.config
-                .getOrNull(SemanticsProperties.HorizontalScrollAxisRange)
-                ?.maxValue
-                ?.invoke() ?: 0f
-        println("MEASURED 2x type: travel=$travel px")
+        val travel = figuresTravel()
+        println("MEASURED 2x type: figures travel=$travel px")
         assertTrue("double type must scroll, travel=$travel", travel > 0f)
-        // The header and the rows share the one scroll container, so they cannot drift apart.
-        rule.onAllNodesWithTag("nfl.standings.scroll").assertCountEquals(1)
     }
+
+    /** How far the figures can slide: the scroll range the frozen club leaves them. */
+    private fun figuresTravel(): Float =
+        rule
+            .onNodeWithTag("nfl.standings.figures")
+            .fetchSemanticsNode()
+            .config
+            .getOrNull(SemanticsProperties.HorizontalScrollAxisRange)
+            ?.maxValue
+            ?.invoke() ?: 0f
 
     @Test
     fun loadingAndEmptyAndErrorSayWhatTheyAre() {
