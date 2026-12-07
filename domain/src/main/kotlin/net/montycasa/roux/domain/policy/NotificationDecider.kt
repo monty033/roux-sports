@@ -8,7 +8,6 @@ import net.montycasa.roux.domain.repo.NotificationLedgerEntry
 import net.montycasa.roux.domain.repo.NotificationLedgerEntry.Companion.UNKNOWN_GOAL_COUNT
 import net.montycasa.roux.domain.repo.TeamAlertPreferences
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
 
 /**
@@ -100,7 +99,7 @@ sealed interface Alert {
  *  - Preferences with no switch on produce nothing. Favourites play no part: a bell on any team is a request.
  *  - A game that is neither live nor final produces nothing.
  *  - A final needs the final preference, an unclaimed final, both scores, and to be inside the recency window
- *    ([FINAL_WINDOW] after the start, or - with no start time to measure from - an existing ledger entry). A
+ *    ([LeagueTiming.finalWindow] after the start, or - with no start time to measure from - an existing ledger entry). A
  *    missing score is no alert at all, and nothing is claimed for it. Without the window, a pass that can reach
  *    finished games would re-announce a final whose ledger row had been swept.
  *  - For a live game: no ledger entry means this app has never observed the game - the phone was asleep through the
@@ -126,9 +125,10 @@ class NotificationDecider {
         ledger: NotificationLedgerEntry?,
         preferences: TeamAlertPreferences,
         now: Instant,
+        timing: LeagueTiming = LeagueTiming.NHL,
     ): List<Alert> {
         if (!preferences.anyOn) return emptyList()
-        if (game.state is GameState.Final) return decideFinal(game, ledger, preferences, now)
+        if (game.state is GameState.Final) return decideFinal(game, ledger, preferences, now, timing)
         if (game.state !is GameState.Live) return emptyList()
 
         val away = game.awayScore
@@ -208,12 +208,14 @@ class NotificationDecider {
         ledger: NotificationLedgerEntry?,
         preferences: TeamAlertPreferences,
         now: Instant,
+        timing: LeagueTiming,
     ): List<Alert> {
         if (!preferences.final) return emptyList()
         if (ledger?.finalNotified == true) return emptyList()
         // With no start time there is nothing to measure the window from, so only a game this app has already
         // recorded - one it was watching - qualifies.
-        val recent = if (game.startTimeUtc != null) isWithinFinalWindow(game.startTimeUtc, now) else ledger != null
+        val recent =
+            if (game.startTimeUtc != null) isWithinFinalWindow(game.startTimeUtc, now, timing) else ledger != null
         if (!recent) return emptyList()
 
         // A missing score is unknown, not zero: "Final: 0, 0" would be a statement the feed never made.
@@ -233,23 +235,22 @@ class NotificationDecider {
         game: Game,
         ledger: NotificationLedgerEntry,
         now: Instant,
-    ): Boolean = game.state is GameState.Final && ledger.updatedAt + LEDGER_RETENTION <= now
+        timing: LeagueTiming = LeagueTiming.NHL,
+    ): Boolean = game.state is GameState.Final && ledger.updatedAt + timing.ledgerRetention <= now
 
     companion object {
-        /** How long a finished game's deduplication record is kept. */
-        val LEDGER_RETENTION: Duration = 24.hours
-
         /**
-         * How long after its start a finished game can still be announced; also how long the plan keeps it wanted.
-         * Measured from the start because that is what the feed gives, and long enough for the longest game plus the
-         * pass that follows the horn.
+         * Hockey's final window: how long after its start a finished game can still be announced; also how long the
+         * plan keeps it wanted. Measured from the start because that is what the feed gives. Another league's window
+         * is its own [LeagueTiming.finalWindow], so league-aware code reads that rather than this.
          */
-        val FINAL_WINDOW: Duration = 6.hours
+        val FINAL_WINDOW: Duration = LeagueTiming.NHL.finalWindow
 
-        /** Whether a game that began at [start] is still inside [FINAL_WINDOW] at [now]. False when there is no start. */
+        /** Whether a game that began at [start] is still inside the final window at [now]. False when there is no start. */
         fun isWithinFinalWindow(
             start: Instant?,
             now: Instant,
-        ): Boolean = start != null && now <= start + FINAL_WINDOW
+            timing: LeagueTiming = LeagueTiming.NHL,
+        ): Boolean = start != null && now <= start + timing.finalWindow
     }
 }

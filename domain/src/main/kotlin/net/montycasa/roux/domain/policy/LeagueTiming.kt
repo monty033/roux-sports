@@ -1,0 +1,86 @@
+package net.montycasa.roux.domain.policy
+
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The numbers that make polling, cache lifetimes and alerts fit one league's games.
+ *
+ * The rules in [PollPolicy], [FreshnessPolicy] and [NotificationDecider] are the same for every league; how long a game
+ * runs, how late play starts after the listed time and how often a live score is worth asking for are not. Keeping the
+ * numbers in one value lets a second league change them without touching rules that took five review rounds to settle.
+ *
+ * Only the numbers that differ by sport live here. Retry backoff and the pre-start expiry lead are about the network
+ * and the clock, not the game, so they stay with their policies.
+ */
+data class LeagueTiming(
+    /** Poll cadence while a game is being played. */
+    val liveDelay: Duration,
+    /** Poll cadence around a start, before play can be under way. */
+    val warmingDelay: Duration,
+    /** Poll cadence on today's slate when nothing is live or starting. */
+    val idleDelay: Duration,
+    /** How long before the listed start the warming cadence begins. */
+    val preStartWindow: Duration,
+    /** How long after the listed start a still-scheduled game keeps warming. */
+    val postStartGrace: Duration,
+    /** The gap between the listed start, when the broadcast begins, and the moment play can begin. */
+    val startLag: Duration,
+    /** The longest a game in an unknown state is still treated as possibly under way. */
+    val plausibleGameDuration: Duration,
+    /** Cache lifetime of a day's scores while a game on it is live. */
+    val liveScoreAge: Duration,
+    /** Cache lifetime of a day's scores when nothing on it is live. */
+    val idleScoreAge: Duration,
+    /** Cache lifetime of a future day's scores. */
+    val futureDayAge: Duration,
+    /** Cache lifetime of the standings while a game is live. */
+    val liveStandingsAge: Duration,
+    /** Cache lifetime of the standings when no game is live. */
+    val idleStandingsAge: Duration,
+    /** Cache lifetime of a live game page. */
+    val liveDetailAge: Duration,
+    /** Cache lifetime of a game page before its game starts. */
+    val scheduledDetailAge: Duration,
+    /** Cache lifetime of a finished game page; bounded because the league corrects credits the next day. */
+    val finalDetailAge: Duration,
+    /** How long after its start a finished game can still be announced, and stays wanted by the watch plan. */
+    val finalWindow: Duration,
+    /** How long a finished game's deduplication record is kept after its last write. */
+    val ledgerRetention: Duration,
+) {
+    companion object {
+        /** Hockey: the values in force before the league was a parameter, unchanged. */
+        val NHL: LeagueTiming =
+            LeagueTiming(
+                liveDelay = 25.seconds,
+                warmingDelay = 60.seconds,
+                idleDelay = 5.minutes,
+                // S2.1's detailed acceptance specifies nine minutes; the plan overview says ten.
+                // The detailed step is authoritative here; the discrepancy is raised with the human
+                // rather than silently reconciled in code or the approved plan.
+                preStartWindow = 9.minutes,
+                postStartGrace = 20.minutes,
+                // The listed time is when the broadcast begins: the opening faceoff is five or more minutes later.
+                startLag = 5.minutes,
+                // The twenty-minute grace assumes the state tells us the game is over; an unknown state does not.
+                // About three hours with intermissions, rounded up to four as a ceiling.
+                plausibleGameDuration = 4.hours,
+                liveScoreAge = 25.seconds,
+                idleScoreAge = 5.minutes,
+                futureDayAge = 6.hours,
+                liveStandingsAge = 10.minutes,
+                idleStandingsAge = 1.hours,
+                liveDetailAge = 30.seconds,
+                scheduledDetailAge = 5.minutes,
+                // A final boxscore is not immutable: the league corrects goal and assist credits the day after a game.
+                // Serving the first copy for ever meant a corrected boxscore never appeared; a day picks them up.
+                finalDetailAge = 24.hours,
+                // Long enough for the longest game plus the pass that follows the horn.
+                finalWindow = 6.hours,
+                ledgerRetention = 24.hours,
+            )
+    }
+}

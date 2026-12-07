@@ -4,7 +4,6 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -49,13 +48,9 @@ data class DaySlate(
 /**
  * Pure cache lifetimes using caller-supplied time so expiry is deterministic.
  * A null lifetime means the data never expires and is refreshed only by an explicit refresh.
+ * The lifetimes of live data - scores, standings, a game page - come from a [LeagueTiming].
  */
 object FreshnessPolicy {
-    val liveScoreAge: Duration = 25.seconds
-    val idleScoreAge: Duration = 5.minutes
-    val futureDayAge: Duration = 6.hours
-    val liveStandingsAge: Duration = 10.minutes
-    val idleStandingsAge: Duration = 1.hours
     val seasonsAge: Duration = 24.hours
 
     /**
@@ -94,16 +89,6 @@ object FreshnessPolicy {
      * not re-walk the schedule, while a correction or a late-published game is picked up quickly.
      */
     val openingNightAge: Duration = 7.days
-    val liveDetailAge: Duration = 30.seconds
-    val scheduledDetailAge: Duration = 5.minutes
-
-    /**
-     * A final boxscore is not immutable. The league corrects goal and assist credits the day after a
-     * game, and those corrections are exactly what the game page shows. The old "a final boxscore
-     * never changes" reasoning served the first copy for ever, so a corrected boxscore never
-     * appeared; a day is long enough to pick up the overnight corrections.
-     */
-    val finalDetailAge: Duration = 24.hours
     val nextStartLead: Duration = 1.minutes
 
     /**
@@ -155,26 +140,30 @@ object FreshnessPolicy {
         slate: DaySlate,
         day: DayRelation,
         nextStartAt: Instant?,
+        timing: LeagueTiming = LeagueTiming.NHL,
     ): Duration? {
-        if (slate.live > 0) return liveScoreAge
+        if (slate.live > 0) return timing.liveScoreAge
         // Never-expire requires an actually finished past slate: at least one game, and every
         // game finished. The size check keeps an empty past day - a gap in the feed, or a day
         // whose games were never published - from qualifying and pinning itself forever.
         if (day == DayRelation.Past && slate.size > 0 && slate.finished == slate.size) return null
-        if (day == DayRelation.Future) return futureDayAge
+        if (day == DayRelation.Future) return timing.futureDayAge
         // A past day should be final. If it is not, something is unresolved - a postponement,
         // or the feed published a result late - so it is treated as idle traffic rather than as
         // immutable data. That is cheap, and it self-corrects if a result does turn up.
-        if (day == DayRelation.Past) return idleScoreAge
-        if (nextStartAt == null) return idleScoreAge
+        if (day == DayRelation.Past) return timing.idleScoreAge
+        if (nextStartAt == null) return timing.idleScoreAge
         // A five-minute cached copy that expires after puck drop shows a stale scheduled row
         // for up to five minutes exactly when users are watching. Expire before the next start.
         // Floor at zero so an imminent or past start expires immediately rather than going negative.
-        return (nextStartAt - now - nextStartLead).coerceIn(Duration.ZERO, idleScoreAge)
+        return (nextStartAt - now - nextStartLead).coerceIn(Duration.ZERO, timing.idleScoreAge)
     }
 
-    /** Standings move while games are being played; once the night is over an hour is plenty. */
-    fun standingsMaxAge(anyGameLive: Boolean): Duration = if (anyGameLive) liveStandingsAge else idleStandingsAge
+    /** Standings move while games are being played; once the games are over they move far less often. */
+    fun standingsMaxAge(
+        anyGameLive: Boolean,
+        timing: LeagueTiming = LeagueTiming.NHL,
+    ): Duration = if (anyGameLive) timing.liveStandingsAge else timing.idleStandingsAge
 
     /** The season list changes once a season, so a daily check is sufficient. */
     fun seasonsMaxAge(): Duration = seasonsAge
@@ -225,11 +214,12 @@ object FreshnessPolicy {
     fun detailMaxAge(
         isLive: Boolean,
         isFinal: Boolean,
+        timing: LeagueTiming = LeagueTiming.NHL,
     ): Duration? =
         when {
-            isLive -> liveDetailAge
-            isFinal -> finalDetailAge
-            else -> scheduledDetailAge
+            isLive -> timing.liveDetailAge
+            isFinal -> timing.finalDetailAge
+            else -> timing.scheduledDetailAge
         }
 
     /**
