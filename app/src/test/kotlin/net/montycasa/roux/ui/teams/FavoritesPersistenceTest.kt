@@ -36,6 +36,8 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import net.montycasa.roux.domain.model.League
+import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.ui.nav.RouxNavHost
 import net.montycasa.roux.ui.reach.ReachTargetTag
 import net.montycasa.roux.ui.scores.ScoreFixture
@@ -167,6 +169,9 @@ class FavoritesPersistenceTest {
         launchShell()
         openTeams()
         pickTor()
+        // The tab selection is saved too; a read through the store settles that write, so `saved` is the
+        // complete file rather than a snapshot taken while the location was still being written.
+        runBlocking { app.container.preferences.isWritable() }
         val saved = preferenceFile.readBytes()
 
         // Hold DataStore's actor after the UI requests the clear but before it can persist it.
@@ -192,7 +197,14 @@ class FavoritesPersistenceTest {
         remount()
         openTeams()
         torToggle().assertIsOn()
-        assertArrayEquals(saved, preferenceFile.readBytes())
+        // Read the selection back through the store, not the file: the reopened app is live and saves its
+        // location as it restores, so a raw read here races that write. A torn file still fails this,
+        // because the corruption handler would answer with the empty selection.
+        assertEquals(
+            "a clear pending at shutdown must not lose the last complete stored selection",
+            setOf(TeamKey(League.NHL, "TOR")),
+            runBlocking { app.container.preferences.getFavourites() },
+        )
     }
 
     @Test
