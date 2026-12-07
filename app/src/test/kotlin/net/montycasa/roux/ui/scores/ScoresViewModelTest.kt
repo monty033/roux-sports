@@ -109,6 +109,28 @@ class ScoresViewModelTest {
             }
         }
 
+    /** The selected league decides the cadence: a live football day polls at football's thirty seconds, not hockey's. */
+    @Test
+    fun liveFootballGamePollsAtThirtySeconds() =
+        runTest {
+            val nhl = FakeScoresRepository(testScheduler)
+            val nfl = FakeScoresRepository(testScheduler)
+            nfl.respond = { date, _ -> freshDay(date, listOf(nflGame(date))) }
+            val viewModel = routedViewModel(nhl, nfl, FakePreferencesRepository(storedOnly = false))
+
+            viewModel.uiState.test {
+                awaitItem()
+                runCurrent()
+                viewModel.selectLeague("nfl")
+                runCurrent()
+                advanceTimeBy(130_000)
+                runCurrent()
+
+                assertEquals(listOf(0L, 30_000L, 60_000L, 90_000L, 120_000L), nfl.times)
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
     @Test
     fun aBlockedHostStopsThePollInsteadOfReaskingEveryTwentyFiveSeconds() =
         runTest {

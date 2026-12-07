@@ -23,6 +23,7 @@ import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.policy.DayRelation
 import net.montycasa.roux.domain.policy.DaySlate
 import net.montycasa.roux.domain.policy.FreshnessPolicy
+import net.montycasa.roux.domain.policy.LeagueTiming
 import net.montycasa.roux.domain.repo.ScoresRepository
 import okio.IOException
 import kotlin.coroutines.CoroutineContext
@@ -237,6 +238,7 @@ internal class NflScoresRepositoryImpl(
             slate = slateOf(day),
             day = relationOf(day.date, today),
             nextStartAt = nextStartOf(day, now),
+            timing = LeagueTiming.NFL,
         )
 
     /**

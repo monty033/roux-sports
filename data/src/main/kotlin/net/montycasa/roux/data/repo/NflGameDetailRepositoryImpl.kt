@@ -19,6 +19,7 @@ import net.montycasa.roux.domain.model.GameId
 import net.montycasa.roux.domain.model.GameState
 import net.montycasa.roux.domain.model.NflGameDetail
 import net.montycasa.roux.domain.policy.FreshnessPolicy
+import net.montycasa.roux.domain.policy.LeagueTiming
 import net.montycasa.roux.domain.repo.NflGameDetailRepository
 import okio.ByteString.Companion.encodeUtf8
 import okio.IOException
@@ -33,7 +34,8 @@ import kotlin.time.Clock
  * the state it was captured in as well as to its event id: a scheduled payload is missing the scoring and stat cards a
  * final one has, so it must not be served after kickoff even when the clock says it is fresh.
  *
- * The lifetime is [FreshnessPolicy.detailMaxAge], the same rule hockey's page uses, not a second window invented here.
+ * The lifetime is [FreshnessPolicy.detailMaxAge] with football's [LeagueTiming.NFL], the same rule hockey's page uses,
+ * not a second window invented here.
  */
 internal class NflGameDetailRepositoryImpl(
     private val api: EspnApi,
@@ -64,6 +66,7 @@ internal class NflGameDetailRepositoryImpl(
                 FreshnessPolicy.detailMaxAge(
                     isLive = state is GameState.Live,
                     isFinal = state is GameState.Final,
+                    timing = LeagueTiming.NFL,
                 )
 
             if (!force && cached != null && !FreshnessPolicy.isStale(cached.fetchedAt, clock.now(), maxAge)) {

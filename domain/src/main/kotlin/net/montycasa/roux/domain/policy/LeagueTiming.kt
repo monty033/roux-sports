@@ -1,5 +1,6 @@
 package net.montycasa.roux.domain.policy
 
+import net.montycasa.roux.domain.model.League
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
@@ -82,5 +83,35 @@ data class LeagueTiming(
                 finalWindow = 6.hours,
                 ledgerRetention = 24.hours,
             )
+
+        /**
+         * Football: one game a week per club, from `docs/nfl-plan.md` §5 as ruled on 2026-12-06. Values §5 does not
+         * name are hockey's, by the same ruling.
+         */
+        val NFL: LeagueTiming =
+            NHL.copy(
+                // A football score moves less often per minute than a hockey one, and the scoreboard is larger.
+                liveDelay = 30.seconds,
+                // Kickoff follows the anthem and the coin toss, so the window opens and closes a little wider.
+                preStartWindow = 10.minutes,
+                postStartGrace = 25.minutes,
+                // Ruled: football begins at the listed kickoff time, so the live cadence is not held back.
+                startLag = Duration.ZERO,
+                // A game runs about three hours ten; overtime and weather delays push it past four.
+                plausibleGameDuration = 4.hours + 30.minutes,
+                // Kept equal to the live cadence, as hockey's are: a shorter cache would be read for nothing, and a
+                // longer one would serve each poll the previous answer.
+                liveScoreAge = 30.seconds,
+                // Football standings change only when a game ends, a few days a week.
+                liveStandingsAge = 30.minutes,
+                idleStandingsAge = 6.hours,
+            )
+
+        /** The timing for [league]; the one place a league is turned into its numbers. */
+        fun of(league: League): LeagueTiming =
+            when (league) {
+                League.NHL -> NHL
+                League.NFL -> NFL
+            }
     }
 }

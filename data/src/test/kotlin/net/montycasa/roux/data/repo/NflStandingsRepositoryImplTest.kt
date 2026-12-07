@@ -26,6 +26,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
@@ -98,27 +99,35 @@ class NflStandingsRepositoryImplTest {
         runBlocking {
             val harness = harness()
             harness.cache.put(CacheKey(CacheKind.NflStandings, "conferences"), conferenceBytes, harness.clock.now())
-            harness.clock.advance(61.minutes)
+            // Football's table moves only when a game ends, so an idle one is trusted for six hours, not hockey's one.
+            harness.clock.advance(6.hours)
+            harness.repository.conferences(anyGameLive = false)
+            assertEquals("a six-hour-old idle table is still trusted", 0, harness.requests.size)
 
+            harness.clock.advance(1.minutes)
             val loadable = harness.repository.conferences(anyGameLive = false)
 
-            assertEquals("an hour-old table must be refetched", 1, harness.requests.size)
+            assertEquals("a table past six hours must be refetched", 1, harness.requests.size)
             assertEquals(Freshness.Fresh, loadable.freshness)
         }
 
     @Test
     fun aLiveDayShortensHowLongATableIsTrusted() =
         runBlocking {
-            // Twenty minutes old: inside the hour an idle table is trusted for, past the ten minutes a live one is.
+            // Half an hour while a game is live, not hockey's ten minutes: the table moves only when a game ends.
             val harness = harness()
             harness.cache.put(CacheKey(CacheKind.NflStandings, "conferences"), conferenceBytes, harness.clock.now())
-            harness.clock.advance(20.minutes)
-
-            harness.repository.conferences(anyGameLive = false)
-            assertEquals("an idle table is trusted for an hour", 0, harness.requests.size)
+            harness.clock.advance(30.minutes)
 
             harness.repository.conferences(anyGameLive = true)
-            assertEquals("a table during live play is not trusted for twenty minutes", 1, harness.requests.size)
+            assertEquals("a live table is trusted for half an hour", 0, harness.requests.size)
+
+            harness.clock.advance(1.minutes)
+            harness.repository.conferences(anyGameLive = false)
+            assertEquals("the same table is still trusted while nothing is live", 0, harness.requests.size)
+
+            harness.repository.conferences(anyGameLive = true)
+            assertEquals("a table during live play is not trusted past half an hour", 1, harness.requests.size)
         }
 
     @Test
@@ -162,7 +171,7 @@ class NflStandingsRepositoryImplTest {
         runBlocking {
             val harness = harness { respond("nope", HttpStatusCode.InternalServerError) }
             harness.cache.put(CacheKey(CacheKind.NflStandings, "conferences"), conferenceBytes, harness.clock.now())
-            harness.clock.advance(61.minutes)
+            harness.clock.advance(6.hours + 1.minutes)
 
             val loadable = harness.repository.conferences(anyGameLive = false)
 

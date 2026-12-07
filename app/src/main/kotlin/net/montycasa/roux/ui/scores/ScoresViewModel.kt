@@ -43,6 +43,7 @@ import net.montycasa.roux.domain.policy.DateStrip
 import net.montycasa.roux.domain.policy.FavoritesOrdering
 import net.montycasa.roux.domain.policy.LeagueCalendar
 import net.montycasa.roux.domain.policy.LeagueOrder
+import net.montycasa.roux.domain.policy.LeagueTiming
 import net.montycasa.roux.domain.policy.PollPolicy
 import net.montycasa.roux.domain.policy.ScoresOrdering
 import net.montycasa.roux.domain.policy.SeasonWindow
@@ -590,6 +591,7 @@ class ScoresViewModel(
                             request.date,
                             LeagueCalendar.leagueDay(now, deviceZone),
                             value.data?.games.orEmpty(),
+                            LeagueTiming.of(request.league),
                         ) ?: break
                     }
                 delay(wait)

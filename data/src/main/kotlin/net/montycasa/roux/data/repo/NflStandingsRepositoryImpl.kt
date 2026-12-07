@@ -17,6 +17,7 @@ import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.NflConference
 import net.montycasa.roux.domain.model.NflStandingTable
 import net.montycasa.roux.domain.policy.FreshnessPolicy
+import net.montycasa.roux.domain.policy.LeagueTiming
 import net.montycasa.roux.domain.repo.NflStandingsRepository
 import okio.IOException
 import kotlin.coroutines.CoroutineContext
@@ -58,7 +59,7 @@ internal class NflStandingsRepositoryImpl(
     ): Loadable<List<NflStandingTable>> =
         withContext(ioDispatcher) {
             val cached = readCached(key)
-            val maxAge = FreshnessPolicy.standingsMaxAge(anyGameLive)
+            val maxAge = FreshnessPolicy.standingsMaxAge(anyGameLive, LeagueTiming.NFL)
             if (cached != null && !isStale(cached.fetchedAt, maxAge)) {
                 return@withContext Loadable(cached.tables, Freshness.Fresh, null)
             }

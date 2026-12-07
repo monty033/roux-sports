@@ -19,6 +19,7 @@ import net.montycasa.roux.data.nfl.NflScoreboardAdapter
 import net.montycasa.roux.data.nhl.ParseResult
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
+import net.montycasa.roux.domain.model.GameState
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.Path
@@ -143,6 +144,31 @@ class NflScoresRepositoryImplTest {
                 1,
                 harness.requests.size,
             )
+        }
+
+    /**
+     * A live football day is trusted for thirty seconds, football's live cadence, not hockey's twenty-five: a shorter
+     * life would make every poll a network request that the next poll repeats.
+     */
+    @Test
+    fun aLiveCopyLivesForFootballsLiveCadence() =
+        runBlocking {
+            val live = nflFixture("live/scoreboard-2055.json")
+            val parsed = NflScoreboardAdapter.parseScoreboard(live.decodeToString(), LIVE_DAY) as ParseResult.Success
+            assertTrue(
+                "the captured slate must hold a live game",
+                parsed.value.games.any { it.state is GameState.Live },
+            )
+            val harness = harness()
+            harness.cache.put(CacheKey(CacheKind.NflScore, LIVE_DAY), live, harness.clock.now())
+
+            harness.clock.advance(30.seconds)
+            harness.repository.loadDay(LIVE_DAY, LIVE_DAY)
+            assertEquals("a live copy thirty seconds old is still trusted", 0, harness.requests.size)
+
+            harness.clock.advance(1.seconds)
+            harness.repository.loadDay(LIVE_DAY, LIVE_DAY)
+            assertEquals("a live copy past thirty seconds must be refetched", 1, harness.requests.size)
         }
 
     @Test
@@ -409,6 +435,9 @@ class NflScoresRepositoryImplTest {
 
         /** A Sunday in week 12, whose captured slate is entirely scheduled. */
         const val SUNDAY = "2026-11-22"
+
+        /** The Thursday of the live capture, whose 20:55 scoreboard holds one game in its first quarter. */
+        const val LIVE_DAY = "2026-11-19"
 
         /** What [MutableClock] starts at, so a kickoff ahead of it can be chosen. */
         val CLOCK_START: Instant = Instant.parse("2026-11-21T12:00:00Z")
