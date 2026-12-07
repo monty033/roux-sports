@@ -1,0 +1,20 @@
+NFL capture label: 2026-12-06
+Source: https://site.api.espn.com/apis/site/v2/sports/football/nfl - ESPN public site API, unofficial, no key.
+transfer_bytes: not recorded. Taken by hand at the break with a Node client, not scripts/capture-fixtures.sh, because
+curl is not installed on the capture host. stored_bytes: bytes on disk after decompression.
+
+Sample: Sunday Night Football, HOU @ PIT (event 401873107), 2026-12-06, taken for two moments the corpus never had.
+
+Halftime, 21:57 America/New_York: status.type is STATUS_HALFTIME, state in, completed false, period 2, clock 0:00.
+`situation` is present and still carries the last snap's down and distance (down 1, distance 11), so a halftime game
+must not be read as a live snap.
+
+The first snapshot of the fourth quarter, 22:25: the scoreboard went from period 3 at 0:53 to period 4 at 15:00 with no
+STATUS_END_PERIOD in between, sampled every ten seconds. The only trace of the quarter break is situation.lastPlay
+("END QUARTER 3", type "End Period"). The summary still described period 3 at 0:53 at that moment, so it lags the
+scoreboard and is not a substitute.
+
+live/scoreboard-halftime.json stored_bytes=234916 url=https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard
+live/summary-halftime.json stored_bytes=358164 url=https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=401873107
+live/scoreboard-quarter-transition.json stored_bytes=235114 url=https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard
+live/summary-quarter-transition.json stored_bytes=439998 url=https://site.api.espn.com/apis/site/v2/sports/football/nfl/summary?event=401873107
