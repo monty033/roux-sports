@@ -297,3 +297,38 @@ class NflTeamPageViewModelTest {
         }
     }
 }
+
+/**
+ * The header's place line is counted in playoff-seed order, not the order the feed writes its conference table in.
+ *
+ * The captured NFC table is ranked by record - the third and fourth seeds sit below the eighth and ninth - so the two
+ * orders disagree for the Giants: the table's eighth row, holding seed 3. Counting the rows as written would print
+ * "8th in the NFC", which is a place no part of football states.
+ */
+class NflTeamConferencePlaceTest {
+    private val tables = NflTeamPageFixtures.standings()
+
+    private fun state(key: String) =
+        NflTeamPageUiState(teamKey = TeamKey(League.NFL, key), standings = Loadable(tables, Freshness.Fresh, null))
+
+    @Test
+    fun aPlaceCountsTheSeedsNotTheFeedsRowOrder() {
+        assertEquals(NflConference.NFC, state("NYG").conference)
+        assertEquals(3, state("NYG").conferencePlace)
+    }
+
+    @Test
+    fun theConferencesAreReadFromTheTablesOwnNames() {
+        assertEquals(NflConference.AFC, state("BUF").conference)
+        assertEquals(1, state("BUF").conferencePlace)
+        assertEquals(NflConference.NFC, state("SF").conference)
+        assertEquals(1, state("SF").conferencePlace)
+    }
+
+    @Test
+    fun aClubTheTablesDoNotStateHasNoPlace() {
+        val absent = state("XYZ")
+        assertNull(absent.conference)
+        assertNull(absent.conferencePlace)
+    }
+}

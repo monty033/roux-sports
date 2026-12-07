@@ -91,6 +91,29 @@ class NflTeamPageScreenTest {
         rule.onNodeWithTag("nflTeam.points").assertTextEquals("2026")
     }
 
+    /**
+     * Hockey's header says where the club stands. Football's says the one standing its tables state: the club's place
+     * among its conference, counted in playoff-seed order. In the captured AFC table the Bills hold seed 1, so the
+     * line reads "1st in the AFC" - the conference's own name, not the feed's long one.
+     */
+    @Test
+    fun theHeaderStatesTheClubsPlaceInItsConference() {
+        show(NflTeamPageFixtures.buffalo())
+
+        rule.onNodeWithTag("nflTeam.place.conference").assertTextEquals("1st in the AFC")
+        // Football states no division or league place on this page, so neither slot is filled.
+        rule.onNodeWithTag("nflTeam.place.division").assertDoesNotExist()
+        rule.onNodeWithTag("nflTeam.place.league").assertDoesNotExist()
+    }
+
+    /** A club the tables do not state gets no place line at all, rather than a placeholder or a "—". */
+    @Test
+    fun aClubTheTablesDoNotStateHasNoPlaceLine() {
+        show(NflTeamPageFixtures.buffalo().copy(standings = Loadable(emptyList(), Freshness.Fresh, null)))
+
+        rule.onNodeWithTag("nflTeam.place.conference").assertDoesNotExist()
+    }
+
     @Test
     fun aFootballClubIsHeadedLikeAHockeyClub() {
         show(NflTeamPageFixtures.buffalo())

@@ -14,6 +14,7 @@ import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.NflConference
 import net.montycasa.roux.domain.model.NflStandingRow
 import net.montycasa.roux.domain.model.NflStandingTable
+import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.repo.NflStandingsRepository
 
 /** The three questions the football table answers. The conference switcher applies to the first two. */
@@ -230,14 +231,33 @@ class NflStandingsViewModel(
 internal fun conferenceTable(
     tables: List<NflStandingTable>,
     conference: NflConference,
-): NflStandingTable? {
-    val words =
-        when (conference) {
-            NflConference.AFC -> listOf("american", "afc")
-            NflConference.NFC -> listOf("national", "nfc")
-        }
-    return tables.firstOrNull { table -> words.any { it in table.name.lowercase() } } ?: tables.getOrNull(conference.ordinal)
+): NflStandingTable? =
+    tables.firstOrNull { table -> conferenceWords(conference).any { it in table.name.lowercase() } }
+        ?: tables.getOrNull(conference.ordinal)
+
+/**
+ * The conference whose table states [teamKey], decided the same way [conferenceTable] decides which table is which, so
+ * a club page and the standings tab can never disagree about the club's conference.
+ *
+ * The fallback is the table's own place in the payload, which is how the feed orders them (AFC first). Null when no
+ * table states the club at all.
+ */
+internal fun conferenceOf(
+    tables: List<NflStandingTable>,
+    teamKey: TeamKey,
+): NflConference? {
+    val table = tables.firstOrNull { candidate -> candidate.rows.any { it.team.key == teamKey } } ?: return null
+    val name = table.name.lowercase()
+    return NflConference.entries.firstOrNull { conference -> conferenceWords(conference).any { it in name } }
+        ?: NflConference.entries.getOrNull(tables.indexOf(table))
 }
+
+/** The words a conference's table name is written with; the feed spells it out ("American Football Conference"). */
+private fun conferenceWords(conference: NflConference): List<String> =
+    when (conference) {
+        NflConference.AFC -> listOf("american", "afc")
+        NflConference.NFC -> listOf("national", "nfc")
+    }
 
 /**
  * Orders one conference by playoff seed: the seeded clubs 1, 2, 3 ... in order, then any club the feed gave no seed,
