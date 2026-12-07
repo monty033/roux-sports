@@ -1,7 +1,13 @@
 package net.montycasa.roux.data.repo
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import net.montycasa.roux.data.cache.CacheKey
 import net.montycasa.roux.data.cache.CacheKind
@@ -56,6 +62,22 @@ internal class NflScoresRepositoryImpl(
     /** Where parsing and cache file work runs, so a poll tick never does that work on the caller's thread. */
     private val ioDispatcher: CoroutineContext = Dispatchers.IO,
 ) : ScoresRepository {
+    /**
+     * One in-flight scoreboard per day, so concurrent watches of a live slate share one request.
+     *
+     * Football only, deliberately: hockey's repository still loads independently, and its behaviour is pinned by
+     * `NflScoreboardCoalescingTest.concurrentHockeyLoadsAreNotCoalescedByFootballsChange`. A shared helper in the
+     * cache would have changed both leagues, which is a separate decision with its own measurement.
+     */
+    private val flights = mutableMapOf<String, CompletableDeferred<Fetched>>()
+    private val flightsLock = Mutex()
+
+    /**
+     * The scope shared requests run on. It outlives any one caller on purpose, so a cancelled watch cannot cancel
+     * the request the rest of the slate is waiting on. The repository lives as long as the app's container.
+     */
+    private val flightScope = CoroutineScope(ioDispatcher + SupervisorJob())
+
     override suspend fun loadDay(
         date: String,
         today: String,
@@ -69,6 +91,10 @@ internal class NflScoresRepositoryImpl(
     /**
      * [force] skips the fresh-cache short-circuit. Everything after that point is identical, which is why this is one
      * function with a flag rather than two copies that would drift.
+     *
+     * A non-forced load joins a request already in flight for the same day, so the eleven watches a Sunday kickoff
+     * starts share one 153 KB scoreboard instead of making eleven. A forced load never joins: the user asking for the
+     * current slate must see the answer to their own request, not an answer that was already on its way.
      */
     private suspend fun load(
         date: String,
@@ -82,54 +108,132 @@ internal class NflScoresRepositoryImpl(
                 return@withContext Loadable(cached.day, Freshness.Fresh, null)
             }
 
-            // A rate limit carries the pause the server asked for, and a blocked host is a refusal worth showing.
-            // Both are answers rather than faults: letting either escape would crash instead of falling back to the
-            // cached slate, and a blocked host must not become a silent offline retry loop.
-            val result =
-                try {
-                    api.scoreboard(date)
-                } catch (limited: RateLimited) {
-                    return@withContext fallBack(cached, LoadError.Http(status = 429, retryAfter = limited.retryAfter))
-                } catch (blocked: EspnHostNotAllowedException) {
-                    return@withContext fallBack(cached, LoadError.Blocked(blocked.host))
+            val fetched =
+                if (force) {
+                    fetch(date, today)
+                } else {
+                    sharedFetch(date) { fetch(date, today) }
                 }
-
-            when (result) {
-                is ApiResult.Success -> {
-                    when (val parsed = NflScoreboardAdapter.parseScoreboard(result.bytes.decodeToString(), date)) {
-                        is ParseResult.Success -> {
-                            if (isWrongDay(date, parsed.value, today)) {
-                                // Caching this would file another day's slate under this key, and a finished slate
-                                // never expires, so the wrong day would then be permanent.
-                                fallBack(cached, LoadError.MismatchedDay(date, parsed.value.date))
-                            } else {
-                                // Write the bytes the server sent, not a re-encoding of the parsed model, and stamp
-                                // them when they arrived rather than when the load began.
-                                try {
-                                    cache.put(CacheKey(CacheKind.NflScore, date), result.bytes, clock.now())
-                                    Loadable(parsed.value, Freshness.Fresh, null)
-                                } catch (_: IOException) {
-                                    // The feed answered and the answer is good; the disk is what failed.
-                                    Loadable(parsed.value, Freshness.Fresh, LoadError.Local)
-                                }
-                            }
-                        }
-
-                        is ParseResult.Failure -> {
-                            fallBack(cached, LoadError.Parse)
-                        }
-                    }
-                }
-
-                is ApiResult.HttpError -> {
-                    fallBack(cached, LoadError.Http(result.status))
-                }
-
-                is ApiResult.NetworkError -> {
-                    fallBack(cached, LoadError.Network)
-                }
+            when (fetched) {
+                is Fetched.Day -> Loadable(fetched.day, Freshness.Fresh, fetched.localError)
+                is Fetched.Failed -> fallBack(cached, fetched.error)
             }
         }
+
+    /**
+     * The network half of a load, with no cache decision and no exception for an ordinary failure.
+     *
+     * It returns a value rather than a [Loadable] because the cached fallback belongs to the caller: every waiter on a
+     * shared request has its own copy of the cache read and applies it to whatever the shared request reports.
+     */
+    private suspend fun fetch(
+        date: String,
+        today: String,
+    ): Fetched {
+        // A rate limit carries the pause the server asked for, and a blocked host is a refusal worth showing.
+        // Both are answers rather than faults: letting either escape would crash instead of falling back to the
+        // cached slate, and a blocked host must not become a silent offline retry loop.
+        val result =
+            try {
+                api.scoreboard(date)
+            } catch (limited: RateLimited) {
+                return Fetched.Failed(LoadError.Http(status = 429, retryAfter = limited.retryAfter))
+            } catch (blocked: EspnHostNotAllowedException) {
+                return Fetched.Failed(LoadError.Blocked(blocked.host))
+            }
+
+        return when (result) {
+            is ApiResult.Success -> {
+                when (val parsed = NflScoreboardAdapter.parseScoreboard(result.bytes.decodeToString(), date)) {
+                    is ParseResult.Success -> {
+                        if (isWrongDay(date, parsed.value, today)) {
+                            // Caching this would file another day's slate under this key, and a finished slate
+                            // never expires, so the wrong day would then be permanent.
+                            Fetched.Failed(LoadError.MismatchedDay(date, parsed.value.date))
+                        } else {
+                            // Write the bytes the server sent, not a re-encoding of the parsed model, and stamp
+                            // them when they arrived rather than when the load began.
+                            try {
+                                cache.put(CacheKey(CacheKind.NflScore, date), result.bytes, clock.now())
+                                Fetched.Day(parsed.value, localError = null)
+                            } catch (_: IOException) {
+                                // The feed answered and the answer is good; the disk is what failed.
+                                Fetched.Day(parsed.value, LoadError.Local)
+                            }
+                        }
+                    }
+
+                    is ParseResult.Failure -> {
+                        Fetched.Failed(LoadError.Parse)
+                    }
+                }
+            }
+
+            is ApiResult.HttpError -> {
+                Fetched.Failed(LoadError.Http(result.status))
+            }
+
+            is ApiResult.NetworkError -> {
+                Fetched.Failed(LoadError.Network)
+            }
+        }
+    }
+
+    /**
+     * One request per day, however many callers are waiting on it.
+     *
+     * The flight lives on a scope this repository owns, not on the scope of whichever caller happened to arrive first:
+     * a watch cancelled by WorkManager must not cancel the request the other ten watches are waiting on. A caller that
+     * is cancelled leaves only its own `await`; the flight runs to completion and its answer is still written to the
+     * cache.
+     */
+    private suspend fun sharedFetch(
+        date: String,
+        load: suspend () -> Fetched,
+    ): Fetched {
+        val joined = flightsLock.withLock { flights[date] }
+        if (joined != null) return joined.await()
+
+        val created = CompletableDeferred<Fetched>()
+        val flight =
+            flightsLock.withLock {
+                flights[date]?.let { existing -> return@withLock existing }
+                flights[date] = created
+                created
+            }
+        if (flight === created) {
+            flightScope.launch { runFlight(date, created, load) }
+        }
+        return flight.await()
+    }
+
+    /**
+     * Runs one shared request and hands its answer to everyone already waiting.
+     *
+     * The flight is forgotten **before** the answer is delivered. A caller that arrives after the request finished was
+     * not waiting on it, and sharing a failure with it would turn one failed poll into a cached outage; it starts a
+     * request of its own instead. Callers already parked on the deferred still get this answer.
+     */
+    private suspend fun runFlight(
+        date: String,
+        flight: CompletableDeferred<Fetched>,
+        load: suspend () -> Fetched,
+    ) {
+        var failure: Throwable? = null
+        var outcome: Fetched? = null
+        try {
+            outcome = load()
+        } catch (thrown: Throwable) {
+            failure = thrown
+        }
+        flightsLock.withLock { if (flights[date] === flight) flights.remove(date) }
+        val thrown = failure
+        if (thrown != null) {
+            flight.completeExceptionally(thrown)
+        } else {
+            flight.complete(requireNotNull(outcome))
+        }
+    }
 
     override suspend fun cachedDay(
         date: String,
@@ -288,6 +392,23 @@ internal class NflScoresRepositoryImpl(
         val day: ScoreDay,
         val fetchedAt: Instant,
     )
+
+    /**
+     * What the network half of a load found, before the caller's own cached copy is applied.
+     *
+     * [Day.localError] names a good answer that could not be written to disk; [Failed] carries the reason the feed
+     * could not answer, so each waiter can fall back to whatever it already had.
+     */
+    private sealed interface Fetched {
+        class Day(
+            val day: ScoreDay,
+            val localError: LoadError?,
+        ) : Fetched
+
+        class Failed(
+            val error: LoadError,
+        ) : Fetched
+    }
 }
 
 /**

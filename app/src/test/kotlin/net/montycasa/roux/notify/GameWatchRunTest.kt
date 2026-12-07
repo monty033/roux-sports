@@ -1,10 +1,24 @@
 package net.montycasa.roux.notify
 
 import androidx.test.core.app.ApplicationProvider
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import net.montycasa.roux.data.cache.ResponseCache
+import net.montycasa.roux.data.net.EspnApi
+import net.montycasa.roux.data.net.EspnHttpClientFactory
 import net.montycasa.roux.data.prefs.DataStorePreferencesRepository
+import net.montycasa.roux.data.repo.nflScoresRepository
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.Loadable
@@ -44,6 +58,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.time.ZoneId
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -1118,5 +1133,85 @@ class GameWatchRunTest {
                 preferences.getNotificationLedgerEntry("nfl:$footballId")!!.lastNotifiedGoalCount,
             )
             assertNull("nothing was written into hockey's namespace", preferences.getNotificationLedgerEntry(footballId))
+        }
+
+    /**
+     * The measurement behind NFL 8.5: Sunday's 13:00 slate puts up to eleven watches in flight at once, and each one
+     * loads the same day from the same feed. Every watch is a separate WorkManager chain, but they all run in this
+     * process and share the container's one NFL scores repository.
+     *
+     * The gate holds every request open until all watches have reached the network, so this counts overlap rather
+     * than a race between a request and the cache write it would otherwise be hidden by. Four watches must cost one
+     * scoreboard request, not four.
+     */
+    @Test
+    fun concurrentFootballWatchesShareOneScoreboardRequest() =
+        runBlocking {
+            val requests = AtomicInteger()
+            val gate = CompletableDeferred<Unit>()
+            val fixture =
+                requireNotNull(javaClass.getResourceAsStream("/fx-nfl/2026-11-18/live/scoreboard-2055.json")) {
+                    "the live scoreboard fixture must be on the test resources"
+                }.use { it.readBytes() }
+            val engine =
+                MockEngine {
+                    requests.incrementAndGet()
+                    gate.await()
+                    respond(
+                        fixture,
+                        HttpStatusCode.OK,
+                        headersOf(HttpHeaders.ContentType, "application/json"),
+                    )
+                }
+            val clock = fixedClock(Instant.parse("2026-11-18T20:55:00Z"))
+            val cache = ResponseCache(directory = temporaryFolder.newFolder("nfl-cache").absolutePath.toPath(), clock = clock)
+            val api = EspnApi(EspnHttpClientFactory.create(engine, "test-version"))
+            val repository = nflScoresRepository(api, cache, clock, Dispatchers.IO)
+
+            // Counted at the call each watch makes, so the measurement knows every watch has reached the load before
+            // the first answer is allowed through.
+            val counted =
+                object : ScoresRepository by repository {
+                    val loads = AtomicInteger()
+
+                    override suspend fun loadDay(
+                        date: String,
+                        today: String,
+                    ): Loadable<ScoreDay> {
+                        loads.incrementAndGet()
+                        return repository.loadDay(date, today)
+                    }
+                }
+
+            val pass =
+                GameWatchRun(
+                    preferences = preferences(),
+                    scores = MissingScores,
+                    nflScores = counted,
+                    scheduler = RecordingScheduler(),
+                    poster = RecordingPoster(),
+                    clock = clock,
+                    nflGameDetail = FakeNflDetail(),
+                    zone = ZoneId.of("UTC"),
+                )
+            // Four distinct football watches on the captured live day: one game under way and three still scheduled.
+            val watched =
+                listOf("nfl:401873066", "nfl:401873070", "nfl:401873071", "nfl:401873073")
+            val runs = watched.map { id -> async(Dispatchers.Default) { pass.run(id) } }
+
+            withTimeout(10.seconds) {
+                while (counted.loads.get() < watched.size) delay(10)
+            }
+            // A moment for all four to pass their cache read and reach the gated request. Generous on purpose:
+            // a watch that arrives after the first answer starts its own request, which would measure scheduling.
+            delay(500)
+            gate.complete(Unit)
+            runs.awaitAll()
+
+            assertEquals(
+                "N football watches for one day must make one scoreboard request, not N: ${requests.get()}",
+                1,
+                requests.get(),
+            )
         }
 }
