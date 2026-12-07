@@ -130,6 +130,30 @@ class TeamsScreenAlertsTest {
     }
 
     @Test
+    fun aFootballTeamsSheetNamesFootballMoments() {
+        val eagles =
+            net.montycasa.roux.domain.model.TeamRef(
+                net.montycasa.roux.domain.model
+                    .TeamKey(League.NFL, "PHI"),
+                name = "Philadelphia Eagles",
+            )
+        compose.setContent {
+            TeamsScreen(state = state(TeamAlerts(eagles)), onToggle = {}, onRetry = {})
+        }
+
+        listOf("Reminder before kickoff", "Game start", "Scores", "Halftime", "Final score").forEach { label ->
+            compose.onNodeWithText(label).assertExists()
+        }
+        compose.onNodeWithText("At kickoff").assertExists()
+        compose.onNodeWithText("Every score change").assertExists()
+        compose.onNodeWithText("At halftime, with the score").assertExists()
+        // The same sheet, keyed to the same stored switch: only the words are football's.
+        compose.onNodeWithText("Goals").assertDoesNotExist()
+        compose.onNodeWithText("Intermissions").assertDoesNotExist()
+        compose.onNodeWithText("Reminder before puck drop").assertDoesNotExist()
+    }
+
+    @Test
     fun theReminderAsksOnceAndAnswersOffByDefault() {
         // One question, four answers: "Off" is a choice next to the times rather than a switch above them, which is
         // what stops the sheet from looking like it offers two different pre-game alerts.

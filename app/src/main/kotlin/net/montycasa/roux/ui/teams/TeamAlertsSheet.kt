@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.montycasa.roux.R
+import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.repo.UpcomingLead
 import net.montycasa.roux.ui.reach.Reach
 import net.montycasa.roux.ui.reach.listRow
@@ -136,6 +137,10 @@ fun TeamAlertsSheet(
     onEnableNotifications: () -> Unit = {},
     onDismissPrompt: () -> Unit = {},
 ) {
+    // Football names the moments a football game has. The switch keys are unchanged: only the words differ, and only
+    // for football, so a hockey sheet reads exactly as it did.
+    val football = alerts.team.key.league == League.NFL
+
     BoxWithConstraints(modifier.fillMaxSize().testTag("teams.alerts.host")) {
         Box(
             Modifier
@@ -176,11 +181,16 @@ fun TeamAlertsSheet(
                 if (showPrompt) {
                     // The question replaces the switches rather than sitting above them: a sheet that overflows
                     // its own cap has controls the user cannot reach on a surface that does not look scrollable.
-                    PromptBlock(onEnable = onEnableNotifications, onDismissPrompt = onDismissPrompt)
+                    PromptBlock(
+                        football = football,
+                        onEnable = onEnableNotifications,
+                        onDismissPrompt = onDismissPrompt,
+                    )
                 } else {
                     AlertGroup(stringResource(R.string.teams_alerts_group_before), "teams.alerts.group.before")
                     ReminderBlock(
                         alerts = alerts,
+                        football = football,
                         enabled = canNotify && !busy,
                         onSetReminder = onSetReminder,
                     )
@@ -191,7 +201,10 @@ fun TeamAlertsSheet(
                     AlertSwitch(
                         kind = AlertKind.Start,
                         label = stringResource(R.string.teams_alerts_start),
-                        whenText = stringResource(R.string.teams_alerts_start_when),
+                        whenText =
+                            stringResource(
+                                if (football) R.string.teams_alerts_start_when_football else R.string.teams_alerts_start_when,
+                            ),
                         checked = alerts.start,
                         enabled = canNotify && !busy,
                         tag = "teams.alerts.start",
@@ -199,10 +212,13 @@ fun TeamAlertsSheet(
                     )
                     AlertSwitch(
                         kind = AlertKind.Goals,
-                        label = stringResource(R.string.teams_alerts_goals),
-                        // Both teams' goals, which is what the decider counts: the name of the followed team
+                        label = stringResource(if (football) R.string.teams_alerts_scores else R.string.teams_alerts_goals),
+                        // Both teams' scores, which is what the decider counts: the name of the followed team
                         // here would promise a filter the alert does not apply.
-                        whenText = stringResource(R.string.teams_alerts_goals_when),
+                        whenText =
+                            stringResource(
+                                if (football) R.string.teams_alerts_scores_when else R.string.teams_alerts_goals_when,
+                            ),
                         checked = alerts.goals,
                         enabled = canNotify && !busy,
                         tag = "teams.alerts.goals",
@@ -210,8 +226,14 @@ fun TeamAlertsSheet(
                     )
                     AlertSwitch(
                         kind = AlertKind.Intermission,
-                        label = stringResource(R.string.teams_alerts_intermission),
-                        whenText = stringResource(R.string.teams_alerts_intermission_when),
+                        label =
+                            stringResource(
+                                if (football) R.string.teams_alerts_halftime else R.string.teams_alerts_intermission,
+                            ),
+                        whenText =
+                            stringResource(
+                                if (football) R.string.teams_alerts_halftime_when else R.string.teams_alerts_intermission_when,
+                            ),
                         checked = alerts.intermission,
                         enabled = canNotify && !busy,
                         tag = "teams.alerts.intermission",
@@ -300,12 +322,15 @@ fun TeamAlertsSheet(
 @Composable
 private fun ReminderBlock(
     alerts: TeamAlerts,
+    football: Boolean,
     enabled: Boolean,
     onSetReminder: (Int?) -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 4.dp).testTag("teams.alerts.reminder")) {
         Text(
-            stringResource(R.string.teams_alerts_reminder),
+            stringResource(
+                if (football) R.string.teams_alerts_reminder_football else R.string.teams_alerts_reminder,
+            ),
             style = MaterialTheme.typography.bodyLarge,
             color = SHEET_INK,
         )
@@ -430,6 +455,7 @@ private fun AlertGroup(
  */
 @Composable
 private fun PromptBlock(
+    football: Boolean,
     onEnable: () -> Unit,
     onDismissPrompt: () -> Unit,
 ) {
@@ -440,7 +466,9 @@ private fun PromptBlock(
         color = SHEET_INK,
     )
     Text(
-        stringResource(R.string.teams_alerts_prompt_body),
+        stringResource(
+            if (football) R.string.teams_alerts_prompt_body_football else R.string.teams_alerts_prompt_body,
+        ),
         Modifier.fillMaxWidth().testTag("teams.alerts.prompt.body"),
         style = MaterialTheme.typography.bodyMedium,
         color = SHEET_INK,

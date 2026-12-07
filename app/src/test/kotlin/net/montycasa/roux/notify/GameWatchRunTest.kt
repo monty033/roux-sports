@@ -27,6 +27,7 @@ import net.montycasa.roux.domain.repo.TeamAlertPreferences
 import okio.Path.Companion.toPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -76,6 +77,26 @@ class GameWatchRunTest {
         awayScore = away,
         homeScore = home,
         finalKind = finalKind,
+        period = period,
+    )
+
+    private val footballId = "401873107"
+
+    private fun football(
+        state: GameState = GameState.Live(),
+        away: Int? = 7,
+        home: Int? = 0,
+        start: Instant = now - 30.minutes,
+        period: PeriodInfo? = null,
+    ) = Game(
+        id = GameId(League.NFL, footballId),
+        date = "2025-01-01",
+        state = state,
+        home = TeamRef(TeamKey(League.NFL, "DAL")),
+        away = TeamRef(TeamKey(League.NFL, "PHI")),
+        startTimeUtc = start,
+        awayScore = away,
+        homeScore = home,
         period = period,
     )
 
@@ -656,5 +677,65 @@ class GameWatchRunTest {
             assertEquals(0, pass.run(gameId).posted)
             assertEquals("the same break is posted once", listOf<Alert>(intermission(period = 1)), poster.posted.toList())
             assertEquals(1, backing.getNotificationLedgerEntry(gameId)!!.lastIntermissionNotified)
+        }
+
+    @Test
+    fun aFootballGamesLedgerIsStoredUnderItsOwnLeague() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(TeamKey(League.NFL, "PHI"), TeamAlertPreferences(start = true, goals = true))
+            val poster = RecordingPoster()
+            val pass =
+                run(
+                    FakeScores { Loadable(day(football()), Freshness.Fresh, null) },
+                    RecordingScheduler(),
+                    poster,
+                    preferences,
+                )
+
+            assertEquals(1, pass.run(footballId).posted)
+            assertTrue(
+                "the football row is written under its league",
+                preferences.getNotificationLedgerEntry("nfl:$footballId")!!.startNotified,
+            )
+            assertNull(
+                "and nothing is written into hockey's namespace",
+                preferences.getNotificationLedgerEntry(footballId),
+            )
+        }
+
+    @Test
+    fun aFootballGamePollsAtFootballsLiveCadence() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(TeamKey(League.NFL, "PHI"), TeamAlertPreferences(goals = true))
+            val scheduler = RecordingScheduler()
+
+            run(FakeScores { Loadable(day(football()), Freshness.Fresh, null) }, scheduler, RecordingPoster(), preferences)
+                .run(footballId)
+
+            val (repeatedId, delay) = scheduler.repeated.single()
+            assertEquals(footballId, repeatedId)
+            assertEquals("football's cadence, not hockey's 25 seconds", 30.seconds, delay)
+        }
+
+    @Test
+    fun aFootballGameIsLiveAtTheListedKickoffRatherThanFiveMinutesLater() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(TeamKey(League.NFL, "PHI"), TeamAlertPreferences(goals = true))
+            val scheduler = RecordingScheduler()
+            // Two minutes after the listed kickoff. Football is live by ruling (start lag zero); hockey's five-minute
+            // lag would still be warming up, so this cannot be posted by hockey's timing.
+            val kickedOff = football(start = now - 2.minutes)
+
+            run(FakeScores { Loadable(day(kickedOff), Freshness.Fresh, null) }, scheduler, RecordingPoster(), preferences)
+                .run(footballId)
+
+            assertEquals(
+                "football's zero start lag, not hockey's five minutes",
+                30.seconds,
+                scheduler.repeated.single().second,
+            )
         }
 }

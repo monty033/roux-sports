@@ -378,6 +378,51 @@ class NflScoreboardAdapterTest {
         )
     }
 
+    @Test
+    fun halftimeIsLiveAndAtAnIntermission() {
+        val day = parse("live/scoreboard-halftime.json", "2026-12-06", capture = "2026-12-06")
+        val game = day.games.single { it.id.value == "401873107" }
+
+        assertEquals("halftime is still a game being played", GameState.Live(), game.state)
+        val period = requireNotNull(game.period) { "the halftime payload states period 2" }
+        assertEquals(2, period.ordinal)
+        assertEquals("0:00", period.clock)
+        assertEquals("the break the feed names", true, period.inIntermission)
+        assertEquals("REG", period.periodType)
+        assertEquals("a stopped clock at halftime is still the live cadence", true, period.running)
+    }
+
+    @Test
+    fun halftimeDoesNotDrawTheLastSnapAsAPendingDown() {
+        // The capture still carries the last snap's down 1, distance 11. A break is not a pending play.
+        val day = parse("live/scoreboard-halftime.json", "2026-12-06", capture = "2026-12-06")
+        val game = day.games.single { it.id.value == "401873107" }
+
+        assertNull("halftime must not print 1st & 11", game.football)
+    }
+
+    @Test
+    fun aQuarterBreakIsNotAHalftime() {
+        // The first fourth-quarter snapshot: period 4 at 15:00, with no STATUS_END_PERIOD between it and period 3.
+        // A quarter break has no state, so this is ordinary live play and not an intermission.
+        val day = parse("live/scoreboard-quarter-transition.json", "2026-12-06", capture = "2026-12-06")
+        val game = day.games.single { it.id.value == "401873107" }
+
+        assertEquals(GameState.Live(), game.state)
+        val period = requireNotNull(game.period)
+        assertEquals(4, period.ordinal)
+        assertEquals("a period change is not a break state", false, period.inIntermission)
+    }
+
+    @Test
+    fun aHalftimeWithNoStatedPeriodStaysUnknown() {
+        // The same guard as a live game with no period: no quarter and no break may be invented.
+        val game = singleGame(HALFTIME_WITHOUT_A_PERIOD)
+
+        assertEquals(GameState.Unknown("STATUS_HALFTIME"), game.state)
+        assertNull("no period may be invented", game.period)
+    }
+
     private fun fixture(
         name: String,
         capture: String,
@@ -432,6 +477,15 @@ class NflScoreboardAdapterTest {
               {"homeAway":"home","score":"17","team":{"abbreviation":"AAA"}},
               {"homeAway":"away","score":"13","team":{"abbreviation":"BBB"}}],
               "status":{"type":{"name":"STATUS_IN_PROGRESS","state":"in","detail":"6:30 - 4th Quarter","completed":false},"period":4,"displayClock":"6:30"}}]}]}
+            """.trimIndent()
+
+        /** Halftime with the period the feed owes us missing. */
+        val HALFTIME_WITHOUT_A_PERIOD =
+            """
+            {"events":[{"id":"993","date":"2026-11-22T18:00Z","competitions":[{"competitors":[
+              {"homeAway":"home","score":"7","team":{"abbreviation":"AAA"}},
+              {"homeAway":"away","score":"3","team":{"abbreviation":"BBB"}}],
+              "status":{"type":{"name":"STATUS_HALFTIME","state":"in","detail":"Halftime","completed":false},"displayClock":"0:00"}}]}]}
             """.trimIndent()
 
         /** A fifth period, which this league calls overtime. */

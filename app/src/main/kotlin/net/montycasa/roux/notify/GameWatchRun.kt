@@ -5,6 +5,7 @@ import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.GameState
 import net.montycasa.roux.domain.notify.GameWatchScheduler
 import net.montycasa.roux.domain.policy.Alert
+import net.montycasa.roux.domain.policy.LeagueTiming
 import net.montycasa.roux.domain.policy.NotificationDecider
 import net.montycasa.roux.domain.policy.PollPolicy
 import net.montycasa.roux.domain.repo.PreferencesRepository
@@ -97,11 +98,15 @@ class GameWatchRun(
             )
         if (!forAlert.anyOn) return Outcome(posted = 0)
 
-        val alerts = decider.decide(playing, preferences.getNotificationLedgerEntry(gameId), forAlert, now)
+        // The league decides the numbers (its final window, its ledger retention) and the ledger's namespace. A
+        // football row is stored under `nfl:<id>`; hockey keeps the bare id its earlier builds wrote.
+        val timing = LeagueTiming.of(playing.id.league)
+        val ledgerKey = playing.id.ledgerKey
+        val alerts = decider.decide(playing, preferences.getNotificationLedgerEntry(ledgerKey), forAlert, now, timing)
 
         // Each alert is checked against its own channel before its claim is spent, so a silenced channel costs
         // nothing permanent; the game stays watched either way.
-        val posted = alerts.count { alert -> poster.canPost(alert) && claim(alert, gameId, now) && post(alert, playing) }
+        val posted = alerts.count { alert -> poster.canPost(alert) && claim(alert, ledgerKey, now) && post(alert, playing) }
 
         // Keep following a game that has not finished - not only one the feed calls Live. A watch fires at the
         // scheduled start and the feed often still says Scheduled for the first minutes, so re-chaining only on
@@ -109,7 +114,8 @@ class GameWatchRun(
         // the claim, not another pass, is what stops the alert repeating.
         if (playing.state !is GameState.Final) {
             val cadence =
-                PollPolicy.nextDelay(now, slateDate ?: today, today, listOf(playing)) ?: DEFAULT_IN_PROGRESS_DELAY
+                PollPolicy.nextDelay(now, slateDate ?: today, today, listOf(playing), timing)
+                    ?: DEFAULT_IN_PROGRESS_DELAY
             scheduler.watchAgain(gameId, maxOf(cadence, pauseAsked(failure) ?: Duration.ZERO))
         }
 
@@ -118,15 +124,15 @@ class GameWatchRun(
 
     private suspend fun claim(
         alert: Alert,
-        gameId: String,
+        ledgerKey: String,
         now: kotlin.time.Instant,
     ): Boolean =
         when (alert) {
-            is Alert.GameStart -> preferences.claimStart(gameId, alert.goalBaseline, now)
-            is Alert.Goal -> preferences.claimGoal(gameId, alert.goalCount, now)
-            is Alert.Intermission -> preferences.claimIntermission(gameId, alert.period, now)
-            is Alert.Final -> preferences.claimFinal(gameId, now)
-            is Alert.Baseline -> preferences.claimBaseline(gameId, alert.goalCount, now)
+            is Alert.GameStart -> preferences.claimStart(ledgerKey, alert.goalBaseline, now)
+            is Alert.Goal -> preferences.claimGoal(ledgerKey, alert.goalCount, now)
+            is Alert.Intermission -> preferences.claimIntermission(ledgerKey, alert.period, now)
+            is Alert.Final -> preferences.claimFinal(ledgerKey, now)
+            is Alert.Baseline -> preferences.claimBaseline(ledgerKey, alert.goalCount, now)
         }
 
     /** A baseline is a ledger entry, not news, so it is claimed and never posted. */

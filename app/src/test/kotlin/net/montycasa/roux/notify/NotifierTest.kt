@@ -378,4 +378,57 @@ class NotifierTest {
         assertTrue("posted, not dropped for a channel that did not exist", outcome is NotificationOutcome.Posted)
         assertNotNull("the channel exists afterwards", manager.getNotificationChannel(Notifier.GOALS_CHANNEL))
     }
+
+    private val footballId = "401873107"
+
+    private val footballGame =
+        Game(
+            id = GameId(League.NFL, footballId),
+            date = "2026-12-06",
+            state = GameState.Live(),
+            home = TeamRef(TeamKey(League.NFL, "DAL"), name = "Dallas Cowboys", shortName = "Cowboys"),
+            away = TeamRef(TeamKey(League.NFL, "PHI"), name = "Philadelphia Eagles", shortName = "Eagles"),
+            awayScore = 14,
+            homeScore = 10,
+        )
+
+    @Test
+    fun aFootballScoreSaysScoreAndPairsEachTeamWithItsOwnPoints() {
+        notifier.post(
+            Alert.Goal(GameId(League.NFL, footballId), goalCount = 24, awayScore = 14, homeScore = 10),
+            footballGame,
+        )
+
+        val notification = posted().single()
+        assertEquals("PHI 14, DAL 10", titleOf(notification))
+        assertEquals("Score", notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertEquals("a score is still the goals channel", Notifier.GOALS_CHANNEL, notification.channelId)
+    }
+
+    @Test
+    fun footballsHalftimeSaysHalftimeRatherThanAPeriodOrdinal() {
+        notifier.post(
+            Alert.Intermission(
+                gameId = GameId(League.NFL, footballId),
+                period = 2,
+                awayAbbrev = "PHI",
+                homeAbbrev = "DAL",
+                awayScore = 14,
+                homeScore = 10,
+            ),
+            footballGame,
+        )
+
+        assertEquals("Halftime · PHI 14, DAL 10", titleOf(posted().single()))
+    }
+
+    @Test
+    fun aFootballFinalUsesTheSameFinalWordingAsHockey() {
+        notifier.post(
+            Alert.Final(GameId(League.NFL, footballId), awayScore = 24, homeScore = 17, finalKind = FinalKind.OT),
+            footballGame,
+        )
+
+        assertEquals("Final/OT: Eagles 24, Cowboys 17", titleOf(posted().single()))
+    }
 }
