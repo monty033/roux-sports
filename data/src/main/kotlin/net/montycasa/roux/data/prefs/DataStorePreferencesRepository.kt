@@ -525,10 +525,14 @@ class DataStorePreferencesRepository(
      * Game ids are feed identifiers embedded in key names so the ledger can be swept by age.
      * Rejecting anything outside a safe alphabet stops one id from forging keys that belong to
      * another game, which would corrupt dedup state rather than merely fail to store.
+     *
+     * The colon is allowed because a football ledger key is league-qualified (`nfl:401873107`);
+     * it is the one punctuation the key format adds, and it cannot forge a key boundary the way a
+     * separator outside this alphabet could.
      */
     private fun requireUsableGameId(gameId: String): String {
         require(GAME_ID.matches(gameId)) {
-            "game id must be 1..64 characters of [A-Za-z0-9._-]"
+            "game id must be 1..64 characters of [A-Za-z0-9._:-]"
         }
         return gameId
     }
@@ -622,7 +626,7 @@ class DataStorePreferencesRepository(
         const val INTERMISSION_NOTIFIED_PREFIX = "ledger_intermission_"
         const val UPCOMING_NOTIFIED_PREFIX = "ledger_upcoming_"
 
-        val GAME_ID = Regex("[A-Za-z0-9._-]{1,64}")
+        val GAME_ID = Regex("[A-Za-z0-9._:-]{1,64}")
 
         val VERSION = intPreferencesKey("prefs_version")
         val FAVOURITES = stringSetPreferencesKey("favourites_abbreviations")

@@ -728,6 +728,27 @@ class DataStorePreferencesRepositoryTest {
             closeScope(readerScope)
         }
 
+    @Test
+    fun aLeagueQualifiedFootballGameIdIsStoredAndReadBack() =
+        runTest {
+            val scope = newScope()
+            try {
+                val repository = DataStorePreferencesRepository(newDirectory(), scope)
+                repository.setNotificationLedgerEntry(
+                    "nfl:401873107",
+                    NotificationLedgerEntry(7, startNotified = true, updatedAt = Instant.parse("2025-01-01T00:00:00Z")),
+                )
+
+                val entry = repository.getNotificationLedgerEntry("nfl:401873107")
+                assertEquals(7, entry?.lastNotifiedGoalCount)
+                assertTrue(entry?.startNotified == true)
+                // The same event id in hockey's namespace is a different row, not this one.
+                assertNull(repository.getNotificationLedgerEntry("401873107"))
+            } finally {
+                closeScope(scope)
+            }
+        }
+
     @Test(expected = IllegalArgumentException::class)
     fun gameIdWithUnsafeCharactersIsRejected() =
         runTest {

@@ -6,7 +6,16 @@ import kotlin.time.Instant
 data class GameId(
     val league: League,
     val value: String,
-)
+) {
+    /**
+     * The key this game's notification ledger is stored under.
+     *
+     * A football id carries its league prefix (`nfl:401873107`) because an ESPN event id and an NHL game id are
+     * separate namespaces that could collide. Hockey keeps its bare id: the ledger it already wrote is read back
+     * unchanged, so an upgrade cannot orphan a row and re-announce a game the previous build had announced.
+     */
+    val ledgerKey: String get() = if (league == League.NFL) "${league.id}:$value" else value
+}
 
 /** The feed's lifecycle status, including values the application does not yet recognise. */
 sealed interface GameState {

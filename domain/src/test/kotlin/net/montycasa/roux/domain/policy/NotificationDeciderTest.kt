@@ -49,6 +49,26 @@ class NotificationDeciderTest {
         period = period,
     )
 
+    private val footballId = GameId(League.NFL, "401873107")
+
+    private fun football(
+        state: GameState = GameState.Live(),
+        awayScore: Int? = 0,
+        homeScore: Int? = 0,
+        start: Instant? = null,
+        period: PeriodInfo? = null,
+    ) = Game(
+        id = footballId,
+        date = "2026-12-06",
+        state = state,
+        home = TeamRef(TeamKey(League.NFL, "DAL"), name = "Dallas Cowboys"),
+        away = TeamRef(TeamKey(League.NFL, "PHI"), name = "Philadelphia Eagles"),
+        awayScore = awayScore,
+        homeScore = homeScore,
+        startTimeUtc = start,
+        period = period,
+    )
+
     private fun ledger(
         goalCount: Int = 0,
         startNotified: Boolean = false,
@@ -616,6 +636,107 @@ class NotificationDeciderTest {
         assertEquals(
             emptyList<Alert>(),
             decider.decide(intermission(awayScore = 2, homeScore = null), ledger(), preferences, now),
+        )
+    }
+
+    @Test
+    fun footballsTouchdownAndExtraPointInOnePollAreOneAlert() {
+        // A poll can land after the touchdown and its extra point: the total moved 0 to 7, and that is one score.
+        val alerts =
+            decider.decide(
+                football(awayScore = 7, homeScore = 0),
+                ledger(goalCount = 0, startNotified = true),
+                TeamAlertPreferences(goals = true),
+                now,
+                LeagueTiming.NFL,
+            )
+
+        assertEquals(listOf<Alert>(Alert.Goal(footballId, goalCount = 7, awayScore = 7, homeScore = 0)), alerts)
+    }
+
+    @Test
+    fun footballsFieldGoalThenSafetyAreTwoAlertsWithTheRunningTotal() {
+        val afterFieldGoal =
+            decider.decide(
+                football(awayScore = 3, homeScore = 0),
+                ledger(goalCount = 0, startNotified = true),
+                TeamAlertPreferences(goals = true),
+                now,
+                LeagueTiming.NFL,
+            )
+        assertEquals(listOf<Alert>(Alert.Goal(footballId, goalCount = 3, awayScore = 3, homeScore = 0)), afterFieldGoal)
+
+        val afterSafety =
+            decider.decide(
+                football(awayScore = 3, homeScore = 2),
+                ledger(goalCount = 3, startNotified = true),
+                TeamAlertPreferences(goals = true),
+                now,
+                LeagueTiming.NFL,
+            )
+        assertEquals(
+            "a safety is two more points, and the alert states the new total",
+            listOf<Alert>(Alert.Goal(footballId, goalCount = 5, awayScore = 3, homeScore = 2)),
+            afterSafety,
+        )
+    }
+
+    @Test
+    fun footballsHalftimeIsAnnouncedOnceAndTheSecondHalfIsSilent() {
+        val preferences = TeamAlertPreferences(intermission = true)
+        val halftime =
+            football(
+                awayScore = 10,
+                homeScore = 7,
+                period = PeriodInfo(ordinal = 2, periodType = "REG", clock = "0:00", inIntermission = true),
+            )
+
+        assertEquals(
+            listOf<Alert>(
+                Alert.Intermission(
+                    gameId = footballId,
+                    period = 2,
+                    awayAbbrev = "PHI",
+                    homeAbbrev = "DAL",
+                    awayScore = 10,
+                    homeScore = 7,
+                ),
+            ),
+            decider.decide(halftime, ledger(lastIntermission = 0), preferences, now, LeagueTiming.NFL),
+        )
+        assertEquals(
+            "the same halftime seen by a second poll is not announced again",
+            emptyList<Alert>(),
+            decider.decide(halftime, ledger(lastIntermission = 2), preferences, now, LeagueTiming.NFL),
+        )
+
+        // The captured quarter break is not a state: the feed goes straight to a running clock, so a period change
+        // with `inIntermission` false is ordinary play and has nothing to announce.
+        val secondHalf = halftime.copy(period = PeriodInfo(ordinal = 3, periodType = "REG", clock = "15:00"))
+        assertEquals(
+            emptyList<Alert>(),
+            decider.decide(secondHalf, ledger(lastIntermission = 2), preferences, now, LeagueTiming.NFL),
+        )
+    }
+
+    @Test
+    fun footballsOvertimeIsPlayAndNotASecondHalftime() {
+        val overtime =
+            football(
+                awayScore = 20,
+                homeScore = 17,
+                period = PeriodInfo(ordinal = 5, periodType = "OT", clock = "10:00", inIntermission = false),
+            )
+
+        assertEquals(
+            emptyList<Alert>(),
+            decider.decide(
+                overtime,
+                ledger(goalCount = 37, startNotified = true, lastIntermission = 2),
+                TeamAlertPreferences(intermission = true),
+                now,
+                LeagueTiming.NFL,
+            ),
         )
     }
 }

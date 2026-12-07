@@ -13,6 +13,9 @@
     <!-- Away abbreviation, away score, home score, home abbreviation: "TOR 2 – 1 MTL". -->
     <string name="notify_goal_title">%1$s %2$d – %3$d %4$s</string>
     <string name="notify_goal_text">Goal</string>
+    <!-- Football's score line: away abbreviation, away score, home abbreviation, home score - "PHI 14, DAL 10". -->
+    <string name="notify_score_title">%1$s %2$d, %3$s %4$d</string>
+    <string name="notify_score_text">Score</string>
     <!-- Away, home: used when the feed has not given both scores, so the line states no number it does not have. -->
     <string name="notify_goal_unscored_title">%1$s at %2$s</string>
     <!-- Away short name, away score, home short name, home score: "Maple Leafs 3, Canadiens 2". -->
@@ -25,4 +28,6 @@
     <string name="notify_start_text">The game has started.</string>
     <!-- Period ordinal, away abbreviation, away score, home score, home abbreviation: "1st Intermission · TOR 2 – 1 MTL". -->
     <string name="notify_intermission_title">%1$s Intermission · %2$s %3$d – %4$d %5$s</string>
+    <!-- Football's one named break: away abbreviation, away score, home abbreviation, home score. -->
+    <string name="notify_halftime_title">Halftime · %1$s %2$d, %3$s %4$d</string>
 </resources>

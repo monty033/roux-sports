@@ -85,4 +85,40 @@ class TeamAlertsSheetScreenshotTest {
         rule.waitForIdle()
         rule.onRoot().captureRoboImage("src/test/screenshots/matrix/team-alerts-sheet-dark.png")
     }
+
+    /**
+     * The same sheet for a football team. Its rows are additive captures: no hockey image is regenerated, because
+     * only the words differ and only when the team is football's.
+     */
+    @Test
+    fun theFootballSheetNamesFootballMoments() {
+        val row = TeamRef(TeamKey(League.NFL, "PHI"), name = "Philadelphia Eagles")
+        val dark = mutableStateOf(false)
+        rule.setContent {
+            RouxTheme(dark = dark.value) {
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    Box(Modifier.fillMaxSize()) {
+                        TeamsScreen(
+                            state =
+                                TeamsUiState(
+                                    rows = listOf(row),
+                                    favourites = emptySet(),
+                                    isRefreshing = false,
+                                    alerts = TeamAlerts(team = row, goals = true, intermission = true),
+                                ),
+                            onToggle = {},
+                            onRetry = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("src/test/screenshots/matrix/nfl-team-alerts-sheet-light.png")
+
+        rule.runOnIdle { dark.value = true }
+        rule.waitForIdle()
+        rule.onRoot().captureRoboImage("src/test/screenshots/matrix/nfl-team-alerts-sheet-dark.png")
+    }
 }

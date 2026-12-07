@@ -14,6 +14,7 @@ import net.montycasa.roux.MainActivity
 import net.montycasa.roux.R
 import net.montycasa.roux.domain.model.FinalKind
 import net.montycasa.roux.domain.model.Game
+import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.policy.Alert
 
@@ -133,6 +134,9 @@ class Notifier(
         val id = idOf(alert)
         val away = game.away.key.abbrev
         val home = game.home.key.abbrev
+        // Football says "score" where hockey says "goal", and its only named break is halftime rather than a period
+        // intermission. The alert kinds are shared; only the words differ, and only for football.
+        val football = game.id.league == League.NFL
         val notification =
             when (alert) {
                 is Alert.GameStart -> {
@@ -146,30 +150,51 @@ class Notifier(
                     // A score the feed has not given is not zero: printing "0" would state a fact this app does
                     // not have, and the user would read it as the score.
                     val title =
-                        if (alert.awayScore != null && alert.homeScore != null) {
-                            context.getString(R.string.notify_goal_title, away, alert.awayScore, alert.homeScore, home)
-                        } else {
-                            context.getString(R.string.notify_goal_unscored_title, away, home)
+                        when {
+                            alert.awayScore == null || alert.homeScore == null -> {
+                                context.getString(R.string.notify_goal_unscored_title, away, home)
+                            }
+
+                            // A box score pairs each team with its own score; hockey's line interleaves the scores.
+                            football -> {
+                                context.getString(R.string.notify_score_title, away, alert.awayScore, home, alert.homeScore)
+                            }
+
+                            else -> {
+                                context.getString(R.string.notify_goal_title, away, alert.awayScore, alert.homeScore, home)
+                            }
                         }
                     base(id, channel, alert.gameId.value)
                         .setContentTitle(title)
-                        .setContentText(context.getString(R.string.notify_goal_text))
-                        .build()
+                        .setContentText(
+                            context.getString(if (football) R.string.notify_score_text else R.string.notify_goal_text),
+                        ).build()
                 }
 
                 is Alert.Intermission -> {
-                    val ordinal = periodOrdinal(alert.period)
+                    // Football's break is halftime and nothing else: the feed names no quarter break, so an ordinal
+                    // would promise a period-by-period alert the app does not send.
                     val title =
-                        context.getString(
-                            R.string.notify_intermission_title,
-                            ordinal,
-                            alert.awayAbbrev,
-                            alert.awayScore,
-                            alert.homeScore,
-                            alert.homeAbbrev,
-                        )
+                        if (football) {
+                            context.getString(
+                                R.string.notify_halftime_title,
+                                alert.awayAbbrev,
+                                alert.awayScore,
+                                alert.homeAbbrev,
+                                alert.homeScore,
+                            )
+                        } else {
+                            context.getString(
+                                R.string.notify_intermission_title,
+                                periodOrdinal(alert.period),
+                                alert.awayAbbrev,
+                                alert.awayScore,
+                                alert.homeScore,
+                                alert.homeAbbrev,
+                            )
+                        }
                     // Title only: the break and the score are the whole message, so a second line would
-                    // only repeat the ordinal.
+                    // only repeat it.
                     base(id, channel, alert.gameId.value)
                         .setContentTitle(title)
                         .build()

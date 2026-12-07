@@ -43,6 +43,15 @@ internal object NflScoreboardAdapter {
     private const val STATUS_PRE = "STATUS_PRE"
     private const val STATUS_IN_PROGRESS = "STATUS_IN_PROGRESS"
 
+    /**
+     * Halftime. A state of its own, captured at 2026-12-06: `state in`, `completed false`, period 2, clock `0:00`.
+     *
+     * It is the only break the feed names. A quarter break has no state of its own: sampled every ten seconds, the
+     * scoreboard went from period 3 at `0:53` to period 4 at `15:00` with no `STATUS_END_PERIOD` between, so there is
+     * nothing here to map a quarter break to.
+     */
+    private const val STATUS_HALFTIME = "STATUS_HALFTIME"
+
     /** Four quarters; a period above this one is overtime. */
     private const val NFL_REGULATION_PERIODS = 4
 
@@ -124,7 +133,12 @@ internal object NflScoreboardAdapter {
                 ?.type
                 ?.name
                 ?.takeIf { it.isNotBlank() } ?: return null
-        val livePeriod = if (statusName == STATUS_IN_PROGRESS) competition.livePeriod() else null
+        val livePeriod =
+            when (statusName) {
+                STATUS_IN_PROGRESS -> competition.livePeriod(inIntermission = false)
+                STATUS_HALFTIME -> competition.livePeriod(inIntermission = true)
+                else -> null
+            }
 
         return Game(
             id = GameId(League.NFL, id),
@@ -155,25 +169,28 @@ internal object NflScoreboardAdapter {
             STATUS_FINAL -> GameState.Final
             STATUS_SCHEDULED -> GameState.Scheduled
             STATUS_PRE -> GameState.Pre
-            STATUS_IN_PROGRESS -> if (livePeriod == null) GameState.Unknown(this) else GameState.Live()
+            STATUS_IN_PROGRESS, STATUS_HALFTIME -> if (livePeriod == null) GameState.Unknown(this) else GameState.Live()
             else -> GameState.Unknown(this)
         }
 
     /**
      * The period and clock of a game being played, or null when the feed states no period.
      *
-     * `running` is true for a mapped live game because an in-progress status carrying a period is the strongest
-     * statement this feed makes; it has no running flag of its own. `inIntermission` stays false and is deliberately
-     * not derived: the captured corpus holds no halftime or period-break payload, so reading a halt out of a clock
-     * would be a guess. That state is unverified here, not supported.
+     * `running` is true for a mapped live game because an in-progress or halftime status carrying a period is the
+     * strongest statement this feed makes; it has no running flag of its own. At halftime the clock is stopped but the
+     * game is still under way, and keeping the live cadence is what catches the restart.
+     *
+     * `inIntermission` is passed in rather than derived. The feed states it as a status name (`STATUS_HALFTIME`), and
+     * the captured corpus holds no quarter-break state at all, so a clock of `0:00` is not evidence of a break - a
+     * final carries one too.
      */
-    private fun NflCompetitionDto.livePeriod(): PeriodInfo? {
+    private fun NflCompetitionDto.livePeriod(inIntermission: Boolean): PeriodInfo? {
         val period = status?.period?.takeIf { it > 0 } ?: return null
         return PeriodInfo(
             ordinal = period,
             periodType = if (period > NFL_REGULATION_PERIODS) "OT" else "REG",
             clock = status?.displayClock?.trim()?.takeIf { it.isNotEmpty() },
-            inIntermission = false,
+            inIntermission = inIntermission,
             running = true,
         )
     }
@@ -182,16 +199,18 @@ internal object NflScoreboardAdapter {
      * The snap a live game is on, or null when there is nothing honest to draw.
      *
      * Only a live game carries one: a final keeps whatever `situation` the feed last wrote, and that is a snapshot of
-     * a game that is over. Within a live game the feed stops stating a down between plays - after a score, on a
-     * kickoff, during a timeout - so a down outside 1-4 is dropped and the distance with it, while the possession and
-     * the red-zone flag still stand. Possession arrives as a team id, so it is resolved against this same payload's
-     * competitors; an id that names neither side is dropped rather than shown as a bare number.
+     * a game that is over. A break is the same trap: the halftime capture still carried the last snap's down and
+     * distance (`down 1, distance 11`), so a break is not drawn as a pending snap either. Within a live game the feed
+     * stops stating a down between plays - after a score, on a kickoff, during a timeout - so a down outside 1-4 is
+     * dropped and the distance with it, while the possession and the red-zone flag still stand. Possession arrives as
+     * a team id, so it is resolved against this same payload's competitors; an id that names neither side is dropped
+     * rather than shown as a bare number.
      */
     private fun NflCompetitionDto.toFootballSituation(
         competitors: List<NflCompetitorDto>,
         livePeriod: PeriodInfo?,
     ): FootballSituation? {
-        if (livePeriod == null) return null
+        if (livePeriod == null || livePeriod.inIntermission) return null
         val wire = situation ?: return null
         val possession =
             wire.possession

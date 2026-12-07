@@ -324,6 +324,11 @@ and never on a scheduled event. It is absent from all 25 completed games in the 
   `scoreValue`, `probability`, `drive` and `athletesInvolved`. It has **no** `down`, `distance` or `yardLine` key
   at all — the live down and distance exist only on `situation` itself, and a lookup for them on the play returns
   absent, not a value.
+- `lastPlay.scoreValue` was `0` in **all 24 plays** observed across the three live scoreboards, so no scoring play is
+  in the corpus: neither the play-type wording (`type.text` "Touchdown", "Field Goal") nor a non-zero `scoreValue`
+  has been seen. A notification therefore cannot name the scoring play from evidence, and NFL 8.3 words a score
+  change as "Score". The summary's `scoringPlays[]` does carry `type.text`, but the background watcher reads only the
+  scoreboard, by design.
 
 ### 3. The summary payload's shape changes with state
 
