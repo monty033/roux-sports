@@ -4,6 +4,7 @@ import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.GameState
 import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.model.TeamKey
+import net.montycasa.roux.domain.policy.LeagueTiming
 import net.montycasa.roux.domain.policy.NotificationDecider
 import net.montycasa.roux.domain.repo.TeamAlertPreferences
 import kotlin.time.Duration
@@ -81,7 +82,7 @@ object GameWatchPlan {
      * A game is watched when a team in it has any alert switch on - any kind counts, since a watch that
      * only reported goals would have to be started by something else. Favourites play no part.
      *
-     * A finished game stays wanted for [NotificationDecider.FINAL_WINDOW] after its start, so one pass still
+     * A finished game stays wanted for [LeagueTiming.finalWindow] after its start, so one pass still
      * happens after the horn and a reconcile cannot cancel it; outside the window it is not wanted. A finished game
      * with no start time has no window to measure and is not wanted. A game already under way is watched immediately: the app may have
      * been closed through the start, and the goals are what the user opened it for. A scheduled game is
@@ -92,11 +93,22 @@ object GameWatchPlan {
         now: Instant,
         day: ScoreDay,
         alertPreferences: (TeamKey) -> TeamAlertPreferences,
+    ): List<WatchedGame> = wanted(now, day, LeagueTiming.NHL, alertPreferences)
+
+    /**
+     * [wanted] for a league with its own [timing]. An overload rather than a default argument, because the
+     * preferences are passed as a trailing lambda and a default after them would capture it.
+     */
+    fun wanted(
+        now: Instant,
+        day: ScoreDay,
+        timing: LeagueTiming,
+        alertPreferences: (TeamKey) -> TeamAlertPreferences,
     ): List<WatchedGame> {
         val wanted = mutableListOf<WatchedGame>()
         for (game in day.games) {
             if (!isFollowed(game, alertPreferences)) continue
-            wanted += schedule(now, game) ?: continue
+            wanted += schedule(now, game, timing) ?: continue
         }
         // A feed that lists the same game twice must not produce two watches.
         return wanted.distinctBy { it.gameId }
@@ -111,6 +123,7 @@ object GameWatchPlan {
     private fun schedule(
         now: Instant,
         game: Game,
+        timing: LeagueTiming,
     ): WatchedGame? =
         when (game.state) {
             is GameState.Live, GameState.Pre -> {
@@ -130,7 +143,7 @@ object GameWatchPlan {
             // scheduled for a final it would refuse.
             GameState.Final -> {
                 WatchedGame(game.id.value, ZERO, firesAt = null).takeIf {
-                    NotificationDecider.isWithinFinalWindow(game.startTimeUtc, now)
+                    NotificationDecider.isWithinFinalWindow(game.startTimeUtc, now, timing)
                 }
             }
 

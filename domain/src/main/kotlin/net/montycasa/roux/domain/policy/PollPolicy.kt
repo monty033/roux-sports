@@ -4,7 +4,6 @@ import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.GameState
 import kotlin.random.Random
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -12,29 +11,9 @@ import kotlin.time.Instant
 /**
  * Pure polling decisions using caller-supplied time and ISO YYYY-MM-DD date strings.
  * Prefer evidence of activity over the state string, the part of the payload most likely to change.
+ * The numbers come from a [LeagueTiming]; the rules are the same for every league.
  */
 object PollPolicy {
-    val liveDelay: Duration = 25.seconds
-    val warmingDelay: Duration = 60.seconds
-    val idleDelay: Duration = 5.minutes
-
-    // S2.1's detailed acceptance specifies nine minutes; the plan overview says ten.
-    // The detailed step is authoritative here; the discrepancy is raised with the human
-    // rather than silently reconciled in code or the approved plan.
-    val preStartWindow: Duration = 9.minutes
-    val postStartGrace: Duration = 20.minutes
-
-    /**
-     * The scheduled time is when the broadcast begins, not when the puck drops: the opening faceoff
-     * is five or more minutes later. Polling at the live cadence during that gap buys nothing -
-     * nothing has happened yet - so the fast cadence waits until a game can plausibly be underway.
-     */
-    val puckDropLag: Duration = 5.minutes
-
-    // The twenty-minute grace assumes the state tells us the game is over; an unknown state does not.
-    // Allow a plausible game length: about three hours with intermissions, rounded up to four as a ceiling.
-    // A puck drop is not the end of a game.
-    val plausibleGameDuration: Duration = 4.hours
     val maxBackoff: Duration = 5.minutes
 
     // A renamed terminal state token would otherwise look like a game still in progress;
@@ -47,15 +26,18 @@ object PollPolicy {
             (game.isLive || (game.state is GameState.Unknown && game.period?.running == true))
 
     /**
-     * Whether the fast cadence may run yet: the scheduled start must be at least [puckDropLag] old.
+     * Whether the fast cadence may run yet: the scheduled start must be at least [LeagueTiming.startLag] old.
      *
-     * A missing start cannot be measured, so live evidence is trusted on its own rather than
+     * The scheduled time is when the broadcast begins, not when play does. Polling at the live cadence during
+     * that gap buys nothing - nothing has happened yet - so the fast cadence waits until a game can plausibly be
+     * under way. A missing start cannot be measured, so live evidence is trusted on its own rather than
      * holding a game the feed says is in progress at the slow cadence indefinitely.
      */
     private fun fastCadenceAllowed(
         now: Instant,
         game: Game,
-    ): Boolean = game.startTimeUtc?.let { start -> now >= start + puckDropLag } ?: true
+        timing: LeagueTiming,
+    ): Boolean = game.startTimeUtc?.let { start -> now >= start + timing.startLag } ?: true
 
     /** First match wins: empty, live, warming, today, then no polling. */
     fun nextDelay(
@@ -63,22 +45,25 @@ object PollPolicy {
         viewingDate: String,
         today: String,
         games: List<Game>,
+        timing: LeagueTiming = LeagueTiming.NHL,
     ): Duration? {
         if (games.isEmpty()) return null
         // Terminal evidence outranks the state token: a payload that says Live while also
         // carrying a finalKind is contradictory, and believing the terminal half keeps a
         // finished game from polling at the live cadence forever.
-        if (games.any { hasLiveEvidence(it) && fastCadenceAllowed(now, it) }) {
-            return liveDelay
+        if (games.any { hasLiveEvidence(it) && fastCadenceAllowed(now, it, timing) }) {
+            return timing.liveDelay
         }
-        // Live evidence inside the puck-drop gap. The broadcast has started and the feed may
-        // already say Live, but nothing can have happened on the ice yet, so keep warming rather
+        // Live evidence inside the start-lag gap. The broadcast has started and the feed may
+        // already say Live, but nothing can have happened in play yet, so keep warming rather
         // than paying the live cadence for several minutes of empty updates.
         if (games.any { hasLiveEvidence(it) }) {
-            return warmingDelay
+            return timing.warmingDelay
         }
         // Without a usable start, Unknown and Scheduled have no evidence to justify warming.
         // Bound the past window: without it, a postponed game polls every minute indefinitely.
+        // An unknown state does not say the game is over, so it gets a plausible game length
+        // rather than the short grace: a start is not the end of a game.
         if (games.any {
                 !isTerminal(it) &&
                     (
@@ -86,13 +71,14 @@ object PollPolicy {
                             when (it.state) {
                                 GameState.Scheduled -> {
                                     it.startTimeUtc?.let { start ->
-                                        now - start <= postStartGrace && start - now <= preStartWindow
+                                        now - start <= timing.postStartGrace && start - now <= timing.preStartWindow
                                     } == true
                                 }
 
                                 is GameState.Unknown -> {
                                     it.startTimeUtc?.let { start ->
-                                        now - start <= plausibleGameDuration && start - now <= preStartWindow
+                                        now - start <= timing.plausibleGameDuration &&
+                                            start - now <= timing.preStartWindow
                                     } == true
                                 }
 
@@ -103,9 +89,9 @@ object PollPolicy {
                     )
             }
         ) {
-            return warmingDelay
+            return timing.warmingDelay
         }
-        return if (viewingDate == today) idleDelay else null
+        return if (viewingDate == today) timing.idleDelay else null
     }
 
     /**
