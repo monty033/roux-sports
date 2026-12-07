@@ -334,6 +334,26 @@ private class InertWorkerFactory(
                     ) = NotificationOutcome.NothingToPost
                 },
             clock = (context.applicationContext as net.montycasa.roux.RouxApp).container.clock,
+            nflGameDetail =
+                object : net.montycasa.roux.domain.repo.NflGameDetailRepository {
+                    override suspend fun load(
+                        gameId: net.montycasa.roux.domain.model.GameId,
+                        state: net.montycasa.roux.domain.model.GameState,
+                    ) = net.montycasa.roux.domain.Loadable<net.montycasa.roux.domain.model.NflGameDetail?>(
+                        null,
+                        net.montycasa.roux.domain.Freshness.Missing,
+                        null,
+                    )
+
+                    override suspend fun refresh(
+                        gameId: net.montycasa.roux.domain.model.GameId,
+                        state: net.montycasa.roux.domain.model.GameState,
+                    ) = net.montycasa.roux.domain.Loadable<net.montycasa.roux.domain.model.NflGameDetail?>(
+                        null,
+                        net.montycasa.roux.domain.Freshness.Missing,
+                        null,
+                    )
+                },
         )
 
     override fun createWorker(

@@ -325,10 +325,12 @@ and never on a scheduled event. It is absent from all 25 completed games in the 
   at all — the live down and distance exist only on `situation` itself, and a lookup for them on the play returns
   absent, not a value.
 - `lastPlay.scoreValue` was `0` in **all 24 plays** observed across the three live scoreboards, so no scoring play is
-  in the corpus: neither the play-type wording (`type.text` "Touchdown", "Field Goal") nor a non-zero `scoreValue`
-  has been seen. A notification therefore cannot name the scoring play from evidence, and NFL 8.3 words a score
-  change as "Score". The summary's `scoringPlays[]` does carry `type.text`, but the background watcher reads only the
-  scoreboard, by design.
+  in the corpus: the play-type wording (`type.text` "Touchdown", "Field Goal") has not been seen on the scoreboard.
+  The summary's `scoringPlays[]` carries each play's `text` — the same sentence the game page's scoring card shows —
+  and its running `awayScore`/`homeScore`. The watcher still triggers on the scoreboard; when a football score is due
+  it now fetches that summary (one extra request, only then) and words each score with the play's own sentence,
+  `Score · <sentence>`. If the summary has not published the play within two minutes of the scoreboard total first
+  moving, the plain "Score" alert is posted for the new total instead, so a score is never lost.
 
 ### 3. The summary payload's shape changes with state
 

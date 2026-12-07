@@ -16,6 +16,8 @@
     <!-- Football's score line: away abbreviation, away score, home abbreviation, home score - "PHI 14, DAL 10". -->
     <string name="notify_score_title">%1$s %2$d, %3$s %4$d</string>
     <string name="notify_score_text">Score</string>
+    <!-- The scoring summary's own sentence, used as published: "Score · Jahmyr Gibbs 1 Yd Rush (Jake Bates Kick)". -->
+    <string name="notify_score_play_text">Score · %1$s</string>
     <!-- Away, home: used when the feed has not given both scores, so the line states no number it does not have. -->
     <string name="notify_goal_unscored_title">%1$s at %2$s</string>
     <!-- Away short name, away score, home short name, home score: "Maple Leafs 3, Canadiens 2". -->

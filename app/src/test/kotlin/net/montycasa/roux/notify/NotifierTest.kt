@@ -406,6 +406,50 @@ class NotifierTest {
     }
 
     @Test
+    fun aFootballScoreSaysWhatHappenedInTheSummarysOwnWords() {
+        notifier.post(
+            Alert.Goal(
+                GameId(League.NFL, footballId),
+                goalCount = 24,
+                awayScore = 14,
+                homeScore = 10,
+                playText = "Jahmyr Gibbs 1 Yd Rush (Jake Bates Kick)",
+            ),
+            footballGame,
+        )
+
+        val notification = posted().single()
+        assertEquals("the title is that play's running score", "PHI 14, DAL 10", titleOf(notification))
+        assertEquals(
+            "the body is the scoring summary's sentence, as published",
+            "Score · Jahmyr Gibbs 1 Yd Rush (Jake Bates Kick)",
+            notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+        )
+        assertEquals(Notifier.GOALS_CHANNEL, notification.channelId)
+    }
+
+    @Test
+    fun twoFootballScoresBetweenPollsKeepTheirOwnNotifications() {
+        val first =
+            notifier.post(
+                Alert.Goal(GameId(League.NFL, footballId), goalCount = 17, awayScore = 14, homeScore = 3, playText = "a field goal"),
+                footballGame,
+            ) as NotificationOutcome.Posted
+        val second =
+            notifier.post(
+                Alert.Goal(GameId(League.NFL, footballId), goalCount = 24, awayScore = 14, homeScore = 10, playText = "a touchdown"),
+                footballGame,
+            ) as NotificationOutcome.Posted
+
+        assertEquals("each play is its own news", 2, posted().size)
+        assertEquals("so each gets its own id", 2, setOf(first.id, second.id).size)
+        assertEquals(
+            setOf("PHI 14, DAL 3", "PHI 14, DAL 10"),
+            posted().map { titleOf(it) }.toSet(),
+        )
+    }
+
+    @Test
     fun footballsHalftimeSaysHalftimeRatherThanAPeriodOrdinal() {
         notifier.post(
             Alert.Intermission(

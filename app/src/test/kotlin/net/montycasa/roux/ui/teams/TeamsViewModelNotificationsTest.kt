@@ -166,6 +166,11 @@ class TeamsViewModelNotificationsTest {
             at: kotlin.time.Instant,
         ) = true
 
+        override suspend fun setPendingScoreSeenAt(
+            gameId: String,
+            at: kotlin.time.Instant?,
+        ) = Unit
+
         override suspend fun pruneNotificationLedger(
             olderThan: kotlin.time.Instant,
             keep: Set<String>,

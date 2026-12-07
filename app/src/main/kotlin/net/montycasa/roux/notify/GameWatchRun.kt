@@ -3,11 +3,15 @@ package net.montycasa.roux.notify
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.GameState
+import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.notify.GameWatchScheduler
 import net.montycasa.roux.domain.policy.Alert
+import net.montycasa.roux.domain.policy.FootballScoreDecider
 import net.montycasa.roux.domain.policy.LeagueTiming
 import net.montycasa.roux.domain.policy.NotificationDecider
 import net.montycasa.roux.domain.policy.PollPolicy
+import net.montycasa.roux.domain.repo.NflGameDetailRepository
+import net.montycasa.roux.domain.repo.NotificationLedgerEntry
 import net.montycasa.roux.domain.repo.PreferencesRepository
 import net.montycasa.roux.domain.repo.ScoresRepository
 import net.montycasa.roux.domain.repo.TeamAlertPreferences
@@ -52,6 +56,11 @@ class GameWatchRun(
     private val scheduler: GameWatchScheduler,
     private val poster: AlertPoster,
     private val clock: Clock,
+    /**
+     * Football's scoring summary, read only when the scoreboard says a football score is due: it is what says which
+     * play scored and in whose words. Hockey never fetches it.
+     */
+    private val nflGameDetail: NflGameDetailRepository,
     private val decider: NotificationDecider = NotificationDecider(),
     private val zone: ZoneId = ZoneId.systemDefault(),
 ) {
@@ -102,7 +111,8 @@ class GameWatchRun(
         // football row is stored under `nfl:<id>`; hockey keeps the bare id its earlier builds wrote.
         val timing = LeagueTiming.of(playing.id.league)
         val ledgerKey = playing.id.ledgerKey
-        val alerts = decider.decide(playing, preferences.getNotificationLedgerEntry(ledgerKey), forAlert, now, timing)
+        val ledger = preferences.getNotificationLedgerEntry(ledgerKey)
+        val alerts = footballScoreAlerts(playing, ledger, now, timing, forAlert)
 
         // Each alert is checked against its own channel before its claim is spent, so a silenced channel costs
         // nothing permanent; the game stays watched either way.
@@ -120,6 +130,50 @@ class GameWatchRun(
         }
 
         return Outcome(posted = posted, retryAfter = pauseAsked(failure), failed = failure != null && game == null)
+    }
+
+    /**
+     * The claims this pass should attempt.
+     *
+     * Hockey takes the decider's answer untouched. Football has one extra source: when the scoreboard says a score is
+     * due, the summary is fetched so each play can be announced with its own running score and its own sentence. The
+     * fetch happens only then - never for hockey, and never on a pass with no score to announce - because it is the
+     * large request and most passes do not need it. When the summary lags the scoreboard, the wait is recorded in the
+     * ledger, so a later pass measures it from the first sighting rather than restarting it.
+     */
+    private suspend fun footballScoreAlerts(
+        playing: Game,
+        ledger: NotificationLedgerEntry?,
+        now: kotlin.time.Instant,
+        timing: LeagueTiming,
+        forAlert: TeamAlertPreferences,
+    ): List<Alert> {
+        val fromScoreboard = decider.decide(playing, ledger, forAlert, now, timing)
+        if (playing.id.league != League.NFL) return fromScoreboard
+
+        val scoreDue = fromScoreboard.any { it is Alert.Goal }
+        if (!scoreDue) {
+            // Nothing is waiting for a summary. A pending stamp left by an earlier pass is cleared, so a score that
+            // was settled another way cannot make the next one skip its wait.
+            if (ledger?.pendingScoreSeenAt != null) preferences.setPendingScoreSeenAt(playing.id.ledgerKey, null)
+            return fromScoreboard
+        }
+
+        // refresh, not load: the scoreboard has already moved, and a cached summary that predates the score would
+        // say the old total. A failed fetch falls back to whatever was cached, and no summary at all is a null list.
+        val summary = nflGameDetail.refresh(playing.id, playing.state)
+        val plays = summary.data?.scoring?.flatMap { it.plays }
+        val decision = FootballScoreDecider.decide(playing, ledger, plays, now, timing)
+
+        // Persist the wait before anything is claimed: it is bookkeeping, not a claim, and it must survive a work
+        // pass that is killed between deciding and posting. Writing the ledger's own value again is skipped.
+        if (decision.pendingScoreSeenAt != ledger?.pendingScoreSeenAt) {
+            preferences.setPendingScoreSeenAt(playing.id.ledgerKey, decision.pendingScoreSeenAt)
+        }
+
+        // The scoreboard's one-line notice is replaced by the plays the summary can name. When it can name none, the
+        // replacement is empty and the score waits, rather than being stated without its play.
+        return fromScoreboard.filterNot { it is Alert.Goal } + decision.alerts
     }
 
     private suspend fun claim(

@@ -581,6 +581,11 @@ internal class FakePreferences(
         at: Instant,
     ) = false
 
+    override suspend fun setPendingScoreSeenAt(
+        gameId: String,
+        at: Instant?,
+    ) = Unit
+
     override suspend fun pruneNotificationLedger(
         olderThan: Instant,
         keep: Set<String>,

@@ -52,6 +52,7 @@ class RouxWorkerFactory(
             scheduler = gameWatchScheduler(appContext),
             poster = Notifier(appContext),
             clock = container.clock,
+            nflGameDetail = container.nflGameDetail,
         )
 
     private fun reconciler(appContext: Context): GameWatchReconciler = gameWatchReconciler(appContext, container)
