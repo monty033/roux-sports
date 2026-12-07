@@ -1,7 +1,9 @@
 package net.montycasa.roux.domain.notify
 
 import net.montycasa.roux.domain.model.Game
+import net.montycasa.roux.domain.model.GameId
 import net.montycasa.roux.domain.model.GameState
+import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.policy.LeagueTiming
@@ -12,7 +14,24 @@ import kotlin.time.Duration.Companion.ZERO
 import kotlin.time.Instant
 
 /**
+ * One league's slate for the day being reconciled.
+ *
+ * The league is stated rather than read off the games because a league that came back with no games is a fact the
+ * scheduler has to be told: "football has nothing today" cancels football's watches, and a league whose feed did not
+ * answer is simply absent here, so its watches are left exactly as they are.
+ */
+data class LeagueSlate(
+    val league: League,
+    val day: ScoreDay,
+)
+
+/**
  * One game whose alerts are wanted, how long to wait before watching it, and the moment that wait points at.
+ *
+ * [gameId] is the game's qualified key ([GameId.ledgerKey]), not its bare feed id: an ESPN event id and an NHL game
+ * id are separate number spaces, and a watch must be able to tell the two apart. Hockey's keys have no prefix -
+ * `2025020123` - because that is what every watch already queued on a phone was given, and those must keep running
+ * as they were; football's are `nfl:401873107`.
  *
  * [firesAt] is carried because a reconcile has to recognise its own earlier decision. The same start time
  * means the work already scheduled is still the right work; a start time that moved means the old work would
@@ -40,20 +59,46 @@ data class WatchedGame(
  */
 interface GameWatchScheduler {
     /**
-     * Schedule work for every game in [day] that the user follows and that has not finished, or finished
-     * recently enough that its final-score pass is still due.
+     * Schedule work for every game in [slates] that the user follows and that has not finished, or finished
+     * recently enough that its final-score pass is still due, and cancel the work for every game that is not
+     * wanted any more.
+     *
+     * Each slate is one league's day as its feed answered it. A league that was not read is absent, and its watches
+     * are left untouched: a reconcile has no news about it, and cancelling work because a feed is down is the
+     * opposite of what the user asked for.
      *
      * [alertPreferences] is passed in rather than looked up here: a scheduler that read the store would be
-     * untestable, and the caller already has it to hand.
+     * untestable, and the caller already has it to hand. The keys are league-qualified, so the Eagles and the
+     * Flyers are asked separately.
+     */
+    suspend fun reconcile(
+        now: Instant,
+        slates: List<LeagueSlate>,
+        alertPreferences: (TeamKey) -> TeamAlertPreferences,
+    )
+
+    /**
+     * [reconcile] for a day of one league's games, which is the shape every caller had before football shared the
+     * watch.
+     *
+     * The league is the games' own. A day with no games at all names none, and is read as hockey's: an empty slate
+     * meant hockey's to every caller that ever had one. The app's reconciler calls the list overload, because only
+     * it can say that a league came back with no games rather than not being read.
      */
     suspend fun reconcile(
         now: Instant,
         day: ScoreDay,
         alertPreferences: (TeamKey) -> TeamAlertPreferences,
-    )
+    ) {
+        val leagues = day.games.mapTo(linkedSetOf()) { it.id.league }.ifEmpty { setOf(League.NHL) }
+        reconcile(now, leagues.map { LeagueSlate(it, day) }, alertPreferences)
+    }
 
     /**
      * Watch [gameId] again after [delay], for a game that is still being played.
+     *
+     * [gameId] is the same qualified key the watch was given ([WatchedGame.gameId]), so the chain continues under
+     * one unique work name and a pass cannot create a second watch beside the one it is continuing.
      *
      * Separate from [reconcile] because the two ask different questions: reconcile asks "is this watch still
      * wanted?", which for a live game is always yes and would re-enqueue it immediately. A fired watch asking
@@ -82,35 +127,28 @@ object GameWatchPlan {
      * A game is watched when a team in it has any alert switch on - any kind counts, since a watch that
      * only reported goals would have to be started by something else. Favourites play no part.
      *
-     * A finished game stays wanted for [LeagueTiming.finalWindow] after its start, so one pass still
+     * A finished game stays wanted for its league's [LeagueTiming.finalWindow] after its start, so one pass still
      * happens after the horn and a reconcile cannot cancel it; outside the window it is not wanted. A finished game
      * with no start time has no window to measure and is not wanted. A game already under way is watched immediately: the app may have
      * been closed through the start, and the goals are what the user opened it for. A scheduled game is
      * watched when it starts. A scheduled game with no readable start time is skipped rather than
      * treated as starting now, which would wake the device for a game there is no time to wait for.
+     *
+     * Each game is measured against its own league's timing, taken from its [Game.id], so a day carrying both
+     * leagues needs no caller to say which numbers apply to which game.
      */
     fun wanted(
         now: Instant,
         day: ScoreDay,
-        alertPreferences: (TeamKey) -> TeamAlertPreferences,
-    ): List<WatchedGame> = wanted(now, day, LeagueTiming.NHL, alertPreferences)
-
-    /**
-     * [wanted] for a league with its own [timing]. An overload rather than a default argument, because the
-     * preferences are passed as a trailing lambda and a default after them would capture it.
-     */
-    fun wanted(
-        now: Instant,
-        day: ScoreDay,
-        timing: LeagueTiming,
         alertPreferences: (TeamKey) -> TeamAlertPreferences,
     ): List<WatchedGame> {
         val wanted = mutableListOf<WatchedGame>()
         for (game in day.games) {
             if (!isFollowed(game, alertPreferences)) continue
-            wanted += schedule(now, game, timing) ?: continue
+            wanted += schedule(now, game) ?: continue
         }
-        // A feed that lists the same game twice must not produce two watches.
+        // A feed that lists the same game twice must not produce two watches - and one watch per game per league,
+        // because the key carries the league: two leagues' ids that happen to be equal are two different games.
         return wanted.distinctBy { it.gameId }
     }
 
@@ -123,11 +161,13 @@ object GameWatchPlan {
     private fun schedule(
         now: Instant,
         game: Game,
-        timing: LeagueTiming,
-    ): WatchedGame? =
-        when (game.state) {
+    ): WatchedGame? {
+        val timing = LeagueTiming.of(game.id.league)
+        // The watch is named by the game's qualified key, so football's work can never be mistaken for hockey's.
+        val key = game.id.ledgerKey
+        return when (game.state) {
             is GameState.Live, GameState.Pre -> {
-                WatchedGame(game.id.value, ZERO, firesAt = null)
+                WatchedGame(key, ZERO, firesAt = null)
             }
 
             GameState.Scheduled -> {
@@ -135,14 +175,14 @@ object GameWatchPlan {
                     val delay = (start - now).coerceAtLeast(ZERO)
                     // A start time already in the past is under way as far as this is concerned, so it is due
                     // now rather than at a moment that has gone - and stays due now on every later pass.
-                    WatchedGame(game.id.value, delay, firesAt = start.takeIf { delay > ZERO })
+                    WatchedGame(key, delay, firesAt = start.takeIf { delay > ZERO })
                 }
             }
 
             // One pass after the horn announces the final; the same window the decider applies, so a pass is never
             // scheduled for a final it would refuse.
             GameState.Final -> {
-                WatchedGame(game.id.value, ZERO, firesAt = null).takeIf {
+                WatchedGame(key, ZERO, firesAt = null).takeIf {
                     NotificationDecider.isWithinFinalWindow(game.startTimeUtc, now, timing)
                 }
             }
@@ -151,4 +191,5 @@ object GameWatchPlan {
                 null
             }
         }
+    }
 }

@@ -88,7 +88,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import androidx.work.WorkManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -108,8 +107,7 @@ import net.montycasa.roux.domain.model.PlayerGame
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.model.ThemeMode
-import net.montycasa.roux.notify.GameWatchReconciler
-import net.montycasa.roux.notify.WorkManagerGameWatchScheduler
+import net.montycasa.roux.notify.gameWatchReconciler
 import net.montycasa.roux.notify.hasNotificationPermission
 import net.montycasa.roux.notify.notificationsAllowed
 import net.montycasa.roux.notify.openNotificationSettings
@@ -739,12 +737,7 @@ private fun TeamsDestination(
                             alertsChanged = {
                                 // Saving an alert changes what should be watched, so the watches are rebuilt from
                                 // the setting that was just stored - not left until the next periodic reconcile.
-                                GameWatchReconciler(
-                                    preferences = container.preferences,
-                                    scores = container.scores,
-                                    scheduler = WorkManagerGameWatchScheduler(WorkManager.getInstance(appContext)),
-                                    clock = container.clock,
-                                ).reconcile()
+                                gameWatchReconciler(appContext, container).reconcile()
                             },
                         )
                     }

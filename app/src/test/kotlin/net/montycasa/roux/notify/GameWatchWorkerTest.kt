@@ -18,6 +18,7 @@ import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.notify.GameWatchScheduler
+import net.montycasa.roux.domain.notify.LeagueSlate
 import net.montycasa.roux.domain.policy.Alert
 import net.montycasa.roux.domain.repo.ScoresRepository
 import net.montycasa.roux.domain.repo.TeamAlertPreferences
@@ -57,7 +58,7 @@ class GameWatchWorkerTest {
     private class NoopScheduler : GameWatchScheduler {
         override suspend fun reconcile(
             now: Instant,
-            day: ScoreDay,
+            slates: List<LeagueSlate>,
             alertPreferences: (TeamKey) -> TeamAlertPreferences,
         ) = Unit
 
@@ -77,6 +78,9 @@ class GameWatchWorkerTest {
                     scope = CoroutineScope(Dispatchers.IO),
                 ),
             scores = scores,
+            // This test is about the worker's result, not about which feed a league reads: football's feed answers
+            // nothing, so a pass over hockey's slate behaves exactly as it did.
+            nflScores = ThrowingScores(),
             scheduler = NoopScheduler(),
             poster =
                 object : AlertPoster {

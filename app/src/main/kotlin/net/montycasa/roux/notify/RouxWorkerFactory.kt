@@ -49,6 +49,7 @@ class RouxWorkerFactory(
         GameWatchRun(
             preferences = container.preferences,
             scores = container.scores,
+            nflScores = container.nflScores,
             scheduler = gameWatchScheduler(appContext),
             poster = Notifier(appContext),
             clock = container.clock,

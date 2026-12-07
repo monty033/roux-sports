@@ -16,6 +16,7 @@ import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
+import net.montycasa.roux.domain.notify.LeagueSlate
 import net.montycasa.roux.domain.repo.TeamAlertPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -74,6 +75,23 @@ class WorkManagerGameWatchSchedulerTest {
     )
 
     private fun day(vararg games: Game) = ScoreDay("2025-02-01", games.toList(), listOf(DateIndexEntry("2025-02-01", games.size)), 0)
+
+    private fun footballGame(
+        id: String = "401873107",
+        startInHours: Int = 2,
+    ) = Game(
+        id = GameId(League.NFL, id),
+        date = "2025-02-01",
+        state = GameState.Scheduled,
+        home = TeamRef(TeamKey(League.NFL, "DAL")),
+        away = TeamRef(TeamKey(League.NFL, "PHI")),
+        startTimeUtc = now + startInHours.hours,
+    )
+
+    /** Football's slate, as the reconciler hands it over: the league is stated, not read off the games. */
+    private fun footballDay(vararg games: Game) = listOf(LeagueSlate(League.NFL, day(*games)))
+
+    private fun hockeyDay(vararg games: Game) = listOf(LeagueSlate(League.NHL, day(*games)))
 
     private fun alerts(
         start: Boolean = true,
@@ -261,6 +279,69 @@ class WorkManagerGameWatchSchedulerTest {
             )
         }
 
+    /**
+     * A football Sunday: up to eleven games at the same listed kickoff, every one of them followed. The failure this
+     * guards is the one a Sunday makes visible - eleven kickoffs at 13:00 is where a scheduler that keyed watches by
+     * something two games share would quietly hand one game's watch to another.
+     */
+    @Test
+    fun aSundayOfElevenKickoffsAtOneIsElevenWatchesWithNoDuplicates() =
+        runBlocking {
+            val slate = footballDay(*(1..11).map { footballGame(id = "4018731$it") }.toTypedArray())
+
+            scheduler.reconcile(now, slate, alerts())
+            scheduler.reconcile(now, slate, alerts())
+
+            val watches = watches()
+            assertEquals("one watch per followed game, however often it is reconciled", 11, watches.size)
+            assertEquals(11, watches.count { it.state == WorkInfo.State.ENQUEUED })
+            assertEquals(
+                "each under football's qualified name, `watch-nfl:<id>`",
+                11,
+                watches.count { info -> info.tags.any { it.startsWith("watch-nfl:") } },
+            )
+        }
+
+    /**
+     * A league that answers with no games is news: nothing of its is wanted today. A league that did not answer is
+     * not news, and is absent from the slates - that case is [GameWatchReconcilerTest]'s.
+     */
+    @Test
+    fun aLeagueThatAnsweredWithNoGamesCancelsItsOwnWatchesAndNotTheOtherLeagues() =
+        runBlocking {
+            scheduler.reconcile(now, hockeyDay(game(startInHours = 2)) + footballDay(footballGame()), alerts())
+            assertEquals(
+                WorkInfo.State.ENQUEUED,
+                workManager
+                    .getWorkInfosForUniqueWork(WorkManagerGameWatchScheduler.watchName("nfl:401873107"))
+                    .get()
+                    .single()
+                    .state,
+            )
+
+            // Football answered and has nothing on today; hockey still has its game.
+            scheduler.reconcile(now, hockeyDay(game(startInHours = 2)) + footballDay(), alerts())
+
+            assertEquals(
+                "football's watch is cancelled: its own slate says there is no game",
+                WorkInfo.State.CANCELLED,
+                workManager
+                    .getWorkInfosForUniqueWork(WorkManagerGameWatchScheduler.watchName("nfl:401873107"))
+                    .get()
+                    .single()
+                    .state,
+            )
+            assertEquals(
+                "and hockey's watch is untouched",
+                WorkInfo.State.ENQUEUED,
+                workManager
+                    .getWorkInfosForUniqueWork(WorkManagerGameWatchScheduler.watchName(gameId))
+                    .get()
+                    .single()
+                    .state,
+            )
+        }
+
     @Test
     fun cancelAllRemovesEveryWatchAndTheReconcile() =
         runBlocking {
@@ -294,28 +375,32 @@ class WorkManagerGameWatchSchedulerTest {
 private class InertWorkerFactory(
     private val context: Context,
 ) : androidx.work.WorkerFactory() {
+    /** A slate of no games at all, for either league: a scheduling test must not fetch. */
+    private val noScores =
+        object : net.montycasa.roux.domain.repo.ScoresRepository {
+            override suspend fun loadDay(
+                date: String,
+                today: String,
+            ): net.montycasa.roux.domain.Loadable<net.montycasa.roux.domain.model.ScoreDay> =
+                net.montycasa.roux.domain
+                    .Loadable(null, net.montycasa.roux.domain.Freshness.Missing, null)
+
+            override suspend fun prefetchAdjacent(
+                date: String,
+                today: String,
+            ) = Unit
+        }
+
     private val run =
         GameWatchRun(
             preferences = (context.applicationContext as net.montycasa.roux.RouxApp).container.preferences,
-            scores =
-                object : net.montycasa.roux.domain.repo.ScoresRepository {
-                    override suspend fun loadDay(
-                        date: String,
-                        today: String,
-                    ): net.montycasa.roux.domain.Loadable<net.montycasa.roux.domain.model.ScoreDay> =
-                        net.montycasa.roux.domain
-                            .Loadable(null, net.montycasa.roux.domain.Freshness.Missing, null)
-
-                    override suspend fun prefetchAdjacent(
-                        date: String,
-                        today: String,
-                    ) = Unit
-                },
+            scores = noScores,
+            nflScores = noScores,
             scheduler =
                 object : net.montycasa.roux.domain.notify.GameWatchScheduler {
                     override suspend fun reconcile(
                         now: kotlin.time.Instant,
-                        day: net.montycasa.roux.domain.model.ScoreDay,
+                        slates: List<net.montycasa.roux.domain.notify.LeagueSlate>,
                         alertPreferences: (net.montycasa.roux.domain.model.TeamKey) -> net.montycasa.roux.domain.repo.TeamAlertPreferences,
                     ) = Unit
 

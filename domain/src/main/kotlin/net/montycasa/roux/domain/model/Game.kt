@@ -15,6 +15,24 @@ data class GameId(
      * unchanged, so an upgrade cannot orphan a row and re-announce a game the previous build had announced.
      */
     val ledgerKey: String get() = if (league == League.NFL) "${league.id}:$value" else value
+
+    companion object {
+        /**
+         * Reads a key in the form [ledgerKey] writes: a league prefix names that league's game, and a key without
+         * one is hockey's.
+         *
+         * Hockey's ids are unprefixed because that is what earlier builds wrote into the ledger - and, through the
+         * same key, into the input of every watch already queued on a phone. A build that could not read them back
+         * would forget what it had announced, so an unqualified key is read as hockey and never as a guess.
+         */
+        fun fromKey(key: String): GameId {
+            for (league in League.entries) {
+                val prefix = "${league.id}:"
+                if (key.startsWith(prefix)) return GameId(league, key.removePrefix(prefix))
+            }
+            return GameId(League.NHL, key)
+        }
+    }
 }
 
 /** The feed's lifecycle status, including values the application does not yet recognise. */

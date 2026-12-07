@@ -27,4 +27,20 @@ class GameIdTest {
             GameId(League.NFL, "401873107").ledgerKey,
         )
     }
+
+    @Test
+    fun aKeyReadBackNamesTheSameGameItWasWrittenFor() {
+        for (id in listOf(GameId(League.NHL, "2025020123"), GameId(League.NFL, "401873107"), GameId(League.NFL, "2025020123"))) {
+            assertEquals("$id round-trips through its own key", id, GameId.fromKey(id.ledgerKey))
+        }
+    }
+
+    @Test
+    fun aKeyWithNoLeagueIsHockeys() {
+        // What every earlier build wrote, into the ledger and into the input of every watch it queued.
+        assertEquals(GameId(League.NHL, "2025020123"), GameId.fromKey("2025020123"))
+        // A bare football id is not football's: without the prefix it names hockey's namespace, which is the point
+        // of the prefix.
+        assertEquals(GameId(League.NHL, "401873107"), GameId.fromKey("401873107"))
+    }
 }

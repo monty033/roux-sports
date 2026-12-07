@@ -24,6 +24,7 @@ import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.notify.GameWatchScheduler
+import net.montycasa.roux.domain.notify.LeagueSlate
 import net.montycasa.roux.domain.policy.Alert
 import net.montycasa.roux.domain.repo.NflGameDetailRepository
 import net.montycasa.roux.domain.repo.NotificationLedgerEntry
@@ -88,6 +89,12 @@ class GameWatchRunTest {
 
     private val footballId = "401873107"
 
+    /**
+     * The key a football watch carries: what the scheduler gives the worker's input, and what a pass hands back when
+     * it asks to be run again. The bare event id belongs to hockey's namespace, so it is never the football key.
+     */
+    private val footballKey = "nfl:$footballId"
+
     private fun football(
         state: GameState = GameState.Live(),
         away: Int? = 7,
@@ -132,10 +139,32 @@ class GameWatchRunTest {
     private class FakeScores(
         private val answer: () -> Loadable<ScoreDay>,
     ) : ScoresRepository {
+        /** Every date this repository was asked for, so a test can prove a league's feed was never touched. */
+        val requestedDates = CopyOnWriteArrayList<String>()
+
         override suspend fun loadDay(
             date: String,
             today: String,
-        ): Loadable<ScoreDay> = answer()
+        ): Loadable<ScoreDay> {
+            requestedDates += date
+            return answer()
+        }
+
+        override suspend fun prefetchAdjacent(
+            date: String,
+            today: String,
+        ) = Unit
+    }
+
+    /**
+     * A league with no slate: what the repository a watch is not for must look like, so a test that passes with both
+     * repositories serving the same game cannot hide a watch reading the wrong one.
+     */
+    private object MissingScores : ScoresRepository {
+        override suspend fun loadDay(
+            date: String,
+            today: String,
+        ): Loadable<ScoreDay> = Loadable(null, Freshness.Missing, null)
 
         override suspend fun prefetchAdjacent(
             date: String,
@@ -148,7 +177,7 @@ class GameWatchRunTest {
 
         override suspend fun reconcile(
             now: Instant,
-            day: ScoreDay,
+            slates: List<LeagueSlate>,
             alertPreferences: (TeamKey) -> TeamAlertPreferences,
         ) = Unit
 
@@ -243,9 +272,11 @@ class GameWatchRunTest {
         preferences: PreferencesRepository,
         details: NflGameDetailRepository = FakeNflDetail(),
         clock: Clock = fixedClock(now),
+        nflScores: ScoresRepository = MissingScores,
     ) = GameWatchRun(
         preferences = preferences,
         scores = scores,
+        nflScores = nflScores,
         scheduler = scheduler,
         poster = poster,
         clock = clock,
@@ -560,6 +591,7 @@ class GameWatchRunTest {
                             override fun now(): Instant = Instant.parse("2025-01-02T05:30:00Z")
                         },
                     nflGameDetail = FakeNflDetail(),
+                    nflScores = MissingScores,
                     zone = zone,
                 )
 
@@ -743,13 +775,14 @@ class GameWatchRunTest {
             val poster = RecordingPoster()
             val pass =
                 run(
-                    FakeScores { Loadable(day(football()), Freshness.Fresh, null) },
+                    MissingScores,
                     RecordingScheduler(),
                     poster,
                     preferences,
+                    nflScores = FakeScores { Loadable(day(football()), Freshness.Fresh, null) },
                 )
 
-            assertEquals(1, pass.run(footballId).posted)
+            assertEquals(1, pass.run(footballKey).posted)
             assertTrue(
                 "the football row is written under its league",
                 preferences.getNotificationLedgerEntry("nfl:$footballId")!!.startNotified,
@@ -767,11 +800,16 @@ class GameWatchRunTest {
             preferences.setTeamAlertPreferences(TeamKey(League.NFL, "PHI"), TeamAlertPreferences(goals = true))
             val scheduler = RecordingScheduler()
 
-            run(FakeScores { Loadable(day(football()), Freshness.Fresh, null) }, scheduler, RecordingPoster(), preferences)
-                .run(footballId)
+            run(
+                MissingScores,
+                scheduler,
+                RecordingPoster(),
+                preferences,
+                nflScores = FakeScores { Loadable(day(football()), Freshness.Fresh, null) },
+            ).run(footballKey)
 
             val (repeatedId, delay) = scheduler.repeated.single()
-            assertEquals(footballId, repeatedId)
+            assertEquals("the chain continues under the key it was given, so it stays one watch", footballKey, repeatedId)
             assertEquals("football's cadence, not hockey's 25 seconds", 30.seconds, delay)
         }
 
@@ -785,13 +823,108 @@ class GameWatchRunTest {
             // lag would still be warming up, so this cannot be posted by hockey's timing.
             val kickedOff = football(start = now - 2.minutes)
 
-            run(FakeScores { Loadable(day(kickedOff), Freshness.Fresh, null) }, scheduler, RecordingPoster(), preferences)
-                .run(footballId)
+            run(
+                MissingScores,
+                scheduler,
+                RecordingPoster(),
+                preferences,
+                nflScores = FakeScores { Loadable(day(kickedOff), Freshness.Fresh, null) },
+            ).run(footballKey)
 
             assertEquals(
                 "football's zero start lag, not hockey's five minutes",
                 30.seconds,
                 scheduler.repeated.single().second,
+            )
+        }
+
+    @Test
+    fun aFootballWatchReadsFootballsSlateAndAHockeyWatchReadsHockeys() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(TeamKey(League.NFL, "PHI"), TeamAlertPreferences(goals = true))
+            preferences.setTeamAlertPreferences(TeamKey(League.NHL, "TOR"), TeamAlertPreferences(goals = true))
+            val footballFeed = FakeScores { Loadable(day(football()), Freshness.Fresh, null) }
+            val hockeyFeed = FakeScores { Loadable(day(game()), Freshness.Fresh, null) }
+            val pass = run(hockeyFeed, RecordingScheduler(), RecordingPoster(), preferences, nflScores = footballFeed)
+
+            pass.run(footballKey)
+            assertEquals("football's game is found in football's slate", listOf("2025-01-01"), footballFeed.requestedDates.toList())
+            assertEquals("and football's watch never reads hockey's feed", emptyList<String>(), hockeyFeed.requestedDates.toList())
+
+            pass.run(gameId)
+            assertEquals("hockey's watch reads hockey's feed", listOf("2025-01-01"), hockeyFeed.requestedDates.toList())
+            assertEquals("and never football's", listOf("2025-01-01"), footballFeed.requestedDates.toList())
+        }
+
+    @Test
+    fun aLegacyWatchInputWithNoLeagueIsReadAsHockeys() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(TeamKey(League.NHL, "TOR"), TeamAlertPreferences(goals = true))
+            val footballFeed = FakeScores { Loadable(day(football()), Freshness.Fresh, null) }
+            val hockeyFeed = FakeScores { Loadable(day(game()), Freshness.Fresh, null) }
+            val scheduler = RecordingScheduler()
+
+            // `2025020123` is the input an older build enqueued; it names hockey and must keep doing so.
+            run(hockeyFeed, scheduler, RecordingPoster(), preferences, nflScores = footballFeed).run(gameId)
+
+            assertEquals("the legacy key is served by hockey's feed", listOf("2025-01-01"), hockeyFeed.requestedDates.toList())
+            assertEquals("and football's feed is not asked", emptyList<String>(), footballFeed.requestedDates.toList())
+            assertEquals("the chain continues under the same unqualified name", gameId, scheduler.repeated.single().first)
+        }
+
+    /**
+     * Football's warming window is ten minutes before the listed kickoff, hockey's nine: half a minute past hockey's
+     * window, football is already warming at its one-minute cadence and hockey is still idling. A pass that read
+     * hockey's numbers for a football game would idle here.
+     */
+    @Test
+    fun aFootballGameWarmsUpInsideFootballsWindowAndNotHockeys() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(TeamKey(League.NFL, "PHI"), TeamAlertPreferences(goals = true))
+            preferences.setTeamAlertPreferences(TeamKey(League.NHL, "TOR"), TeamAlertPreferences(goals = true))
+            val footballScheduler = RecordingScheduler()
+            val hockeyScheduler = RecordingScheduler()
+            val kickoffInNineAndAHalfMinutes = now + 9.minutes + 30.seconds
+
+            run(
+                MissingScores,
+                footballScheduler,
+                RecordingPoster(),
+                preferences,
+                nflScores =
+                    FakeScores {
+                        Loadable(
+                            day(football(state = GameState.Scheduled, start = kickoffInNineAndAHalfMinutes)),
+                            Freshness.Fresh,
+                            null,
+                        )
+                    },
+            ).run(footballKey)
+            run(
+                FakeScores {
+                    Loadable(
+                        day(game(state = GameState.Scheduled).copy(startTimeUtc = kickoffInNineAndAHalfMinutes)),
+                        Freshness.Fresh,
+                        null,
+                    )
+                },
+                hockeyScheduler,
+                RecordingPoster(),
+                preferences,
+            ).run(gameId)
+
+            assertEquals(
+                "football's ten-minute window is open at nine and a half minutes out",
+                60.seconds,
+                footballScheduler.repeated.single().second,
+            )
+            assertEquals(
+                "hockey's nine-minute window is not, so it idles as it always did",
+                5.minutes,
+                hockeyScheduler.repeated.single().second,
             )
         }
 
@@ -806,26 +939,27 @@ class GameWatchRunTest {
             var slate: Game = football(away = 0, home = 0)
             val pass =
                 run(
-                    FakeScores { Loadable(day(slate), Freshness.Fresh, null) },
+                    MissingScores,
                     RecordingScheduler(),
                     RecordingPoster(),
                     preferences,
                     details,
+                    nflScores = FakeScores { Loadable(day(slate), Freshness.Fresh, null) },
                 )
 
             // First sight of a football game records a baseline, and there is no score above it yet.
-            pass.run(footballId)
+            pass.run(footballKey)
             assertEquals("no score due, no summary", emptyList<GameId>(), details.refreshes.toList())
 
             slate = football(away = 7, home = 0)
-            pass.run(footballId)
+            pass.run(footballKey)
             assertEquals(
                 "a football score is due, so the summary is read",
                 listOf(GameId(League.NFL, footballId)),
                 details.refreshes.toList(),
             )
 
-            pass.run(footballId)
+            pass.run(footballKey)
             assertEquals("the same score again is not news", 1, details.refreshes.size)
 
             // Hockey's score never reads a football summary: its first sight is a baseline and its goal is the
@@ -864,15 +998,16 @@ class GameWatchRunTest {
                 }
             val pass =
                 run(
-                    FakeScores { Loadable(day(football(away = 7, home = 0)), Freshness.Fresh, null) },
+                    MissingScores,
                     RecordingScheduler(),
                     poster,
                     preferences,
                     details,
                     clock,
+                    nflScores = FakeScores { Loadable(day(football(away = 7, home = 0)), Freshness.Fresh, null) },
                 )
 
-            assertEquals("the summary has no play yet, so nothing is stated", 0, pass.run(footballId).posted)
+            assertEquals("the summary has no play yet, so nothing is stated", 0, pass.run(footballKey).posted)
             assertEquals(
                 "the first sighting is recorded",
                 now,
@@ -880,7 +1015,7 @@ class GameWatchRunTest {
             )
 
             currentTime = now + 1.minutes
-            assertEquals("inside the two minutes it still waits", 0, pass.run(footballId).posted)
+            assertEquals("inside the two minutes it still waits", 0, pass.run(footballKey).posted)
             assertEquals(
                 "and the wait is measured from the first sighting, not restarted",
                 now,
@@ -888,7 +1023,7 @@ class GameWatchRunTest {
             )
 
             currentTime = now + 2.minutes
-            assertEquals("two minutes later the score is stated rather than lost", 1, pass.run(footballId).posted)
+            assertEquals("two minutes later the score is stated rather than lost", 1, pass.run(footballKey).posted)
             assertEquals(
                 listOf<Alert>(Alert.Goal(GameId(League.NFL, footballId), goalCount = 7, awayScore = 7, homeScore = 0)),
                 poster.posted.toList(),
@@ -917,12 +1052,13 @@ class GameWatchRunTest {
             val details = FakeNflDetail { Loadable<NflGameDetail?>(summary(), Freshness.Fresh, null) }
 
             run(
-                FakeScores { Loadable(day(football(away = 7, home = 0)), Freshness.Fresh, null) },
+                MissingScores,
                 RecordingScheduler(),
                 RecordingPoster(),
                 preferences,
                 details,
-            ).run(footballId)
+                nflScores = FakeScores { Loadable(day(football(away = 7, home = 0)), Freshness.Fresh, null) },
+            ).run(footballKey)
 
             assertNull(
                 "nothing is waiting when the score is already announced",
@@ -948,14 +1084,15 @@ class GameWatchRunTest {
                 )
             val pass =
                 run(
-                    FakeScores { Loadable(day(football(away = 10, home = 0)), Freshness.Fresh, null) },
+                    MissingScores,
                     RecordingScheduler(),
                     poster,
                     preferences,
                     details,
+                    nflScores = FakeScores { Loadable(day(football(away = 10, home = 0)), Freshness.Fresh, null) },
                 )
 
-            assertEquals("both plays are news", 2, pass.run(footballId).posted)
+            assertEquals("both plays are news", 2, pass.run(footballKey).posted)
             assertEquals(
                 listOf(
                     Alert.Goal(
