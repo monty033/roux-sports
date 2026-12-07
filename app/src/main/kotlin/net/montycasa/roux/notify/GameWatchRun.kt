@@ -2,6 +2,7 @@ package net.montycasa.roux.notify
 
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.model.Game
+import net.montycasa.roux.domain.model.GameId
 import net.montycasa.roux.domain.model.GameState
 import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.notify.GameWatchScheduler
@@ -52,7 +53,16 @@ interface AlertPoster {
  */
 class GameWatchRun(
     private val preferences: PreferencesRepository,
+    /** Hockey's slate. */
     private val scores: ScoresRepository,
+    /**
+     * Football's slate, from its own feed and cache.
+     *
+     * A watch names its league in the key it was given ([net.montycasa.roux.domain.model.GameId.ledgerKey]), and the
+     * game has to be read from the feed that knows it: an ESPN game is not in hockey's scoreboard, and asking the
+     * wrong feed would end a football watch with "no such game" on the first pass.
+     */
+    private val nflScores: ScoresRepository,
     private val scheduler: GameWatchScheduler,
     private val poster: AlertPoster,
     private val clock: Clock,
@@ -77,6 +87,11 @@ class GameWatchRun(
         val now = clock.now()
         val today = civilDate(now)
 
+        // The key the watch was given names the game and its league; a key with no league prefix is hockey's, which
+        // is what every watch already queued by an earlier build carries.
+        val wanted = GameId.fromKey(gameId)
+        val slate = repositoryFor(wanted.league)
+
         // Today first, then the previous civil day: a game that is still being played after the device's clock
         // rolls over is no longer in today's slate, and its watch is still running. Looking only at today would
         // end the chain at midnight, mid-game.
@@ -84,9 +99,9 @@ class GameWatchRun(
         var slateDate: String? = null
         var game: Game? = null
         for (date in listOf(today, previousDay(today))) {
-            val load = scores.loadDay(date, today)
+            val load = slate.loadDay(date, today)
             if (load.error != null && failure == null) failure = load.error
-            val found = load.data?.games?.firstOrNull { it.id.value == gameId } ?: continue
+            val found = load.data?.games?.firstOrNull { it.id == wanted } ?: continue
             slateDate = date
             game = found
             break
@@ -200,6 +215,13 @@ class GameWatchRun(
 
     /** A usable server-requested pause, and only when the server actually asked for one. */
     private fun pauseAsked(error: LoadError?): Duration? = (error as? LoadError.Http)?.retryAfter
+
+    /** The feed that answers for [league]: one repository per league, never one standing in for the other. */
+    private fun repositoryFor(league: League): ScoresRepository =
+        when (league) {
+            League.NHL -> scores
+            League.NFL -> nflScores
+        }
 
     private fun previousDay(date: String): String =
         java.time.LocalDate

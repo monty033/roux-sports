@@ -41,6 +41,21 @@ class GameWatchPlanTest {
 
     private fun day(vararg games: Game) = ScoreDay("2025-02-01", games.toList(), listOf(DateIndexEntry("2025-02-01", games.size)), 0)
 
+    private fun football(
+        id: String = "401873107",
+        state: GameState = GameState.Scheduled,
+        start: Instant? = now + 2.hours,
+        home: String = "DAL",
+        away: String = "PHI",
+    ) = Game(
+        id = GameId(League.NFL, id),
+        date = "2025-02-01",
+        state = state,
+        home = TeamRef(TeamKey(League.NFL, home)),
+        away = TeamRef(TeamKey(League.NFL, away)),
+        startTimeUtc = start,
+    )
+
     private fun on() = { _: TeamKey -> TeamAlertPreferences(start = true, goals = true) }
 
     private fun off() = { _: TeamKey -> TeamAlertPreferences(start = false, goals = false) }
@@ -232,5 +247,50 @@ class GameWatchPlanTest {
             )
 
         assertEquals(listOf("2025020123"), wanted.map { it.gameId })
+    }
+
+    @Test
+    fun aFootballGameIsWatchedUnderItsLeagueQualifiedKeyAtItsListedKickoff() {
+        val wanted = GameWatchPlan.wanted(now, day(football(start = now + 2.hours)), on())
+
+        assertEquals(
+            "football's watch is named by the league-qualified key, not the bare event id",
+            listOf(WatchedGame("nfl:401873107", 2.hours, firesAt = now + 2.hours)),
+            wanted,
+        )
+    }
+
+    @Test
+    fun theSameNumericIdInTwoLeaguesIsTwoWatches() {
+        // An ESPN event id and an NHL game id are separate number spaces: one watch cannot stand for both games.
+        val wanted =
+            GameWatchPlan.wanted(
+                now,
+                day(game(id = "401873107"), football(id = "401873107")),
+                on(),
+            )
+
+        assertEquals(
+            listOf("401873107", "nfl:401873107"),
+            wanted.map { it.gameId },
+        )
+    }
+
+    @Test
+    fun aFootballGamesAlertsAreTheFootballTeamsSwitchesNotHockeys() {
+        // The two clubs share the abbreviation and nothing else; a switch on hockey's PHI says nothing about the NFL's.
+        val hockeyFlyersOnly = { team: TeamKey ->
+            if (team == TeamKey(League.NHL, "PHI")) TeamAlertPreferences(goals = true) else TeamAlertPreferences()
+        }
+
+        assertEquals(
+            "hockey's switch is not football's",
+            emptyList<WatchedGame>(),
+            GameWatchPlan.wanted(now, day(football()), hockeyFlyersOnly),
+        )
+        assertEquals(
+            listOf("nfl:401873107"),
+            GameWatchPlan.wanted(now, day(football())) { TeamAlertPreferences(goals = true) }.map { it.gameId },
+        )
     }
 }

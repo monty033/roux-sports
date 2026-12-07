@@ -14,10 +14,11 @@ import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import net.montycasa.roux.AppContainer
-import net.montycasa.roux.domain.model.ScoreDay
+import net.montycasa.roux.domain.model.GameId
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.notify.GameWatchPlan
 import net.montycasa.roux.domain.notify.GameWatchScheduler
+import net.montycasa.roux.domain.notify.LeagueSlate
 import net.montycasa.roux.domain.notify.WatchedGame
 import net.montycasa.roux.domain.repo.TeamAlertPreferences
 import java.util.concurrent.Executor
@@ -33,8 +34,12 @@ import kotlin.time.Instant
  * Every decision about *which* games deserve a watch is made by [GameWatchPlan]; this class only makes
  * the platform agree with that list, so the interesting rules are not buried in platform plumbing.
  *
- * Idempotence comes from unique work keyed by game id: reconciling twice enqueues each game once, and a
- * game that stops being wanted is cancelled by name rather than left to fire.
+ * Idempotence comes from unique work keyed by the game's qualified key: reconciling twice enqueues each game once,
+ * and a game that stops being wanted is cancelled by name rather than left to fire. Hockey's name is `watch-<id>`
+ * and stays exactly that, because the watches already queued on a phone were enqueued under it; football's is
+ * `watch-nfl:<id>`, so a football game and a hockey game whose feed ids happen to be equal are two watches rather
+ * than one. The colon is safe in a unique name: work names are rows of the same table as tags, and this app's tags
+ * already carry `target:2025-01-01T13:00:00Z` on every install.
  *
  * A watch carries the start time it was scheduled for, as a tag. That is what lets a reconcile tell "this
  * is already the right work" from "the game moved", so a postponed start replaces the stale watch instead
@@ -49,18 +54,25 @@ class WorkManagerGameWatchScheduler(
 ) : GameWatchScheduler {
     override suspend fun reconcile(
         now: Instant,
-        day: ScoreDay,
+        slates: List<LeagueSlate>,
         alertPreferences: (TeamKey) -> TeamAlertPreferences,
     ) {
-        val wanted = GameWatchPlan.wanted(now, day, alertPreferences)
+        val wanted = slates.flatMap { slate -> GameWatchPlan.wanted(now, slate.day, alertPreferences) }
         val wantedIds = wanted.mapTo(mutableSetOf()) { it.gameId }
 
         val scheduled = scheduledWatches()
 
         // A game that has finished, or stopped being followed, must stop waking the device. Cancel by name:
         // anything already running is left to finish, and nothing is cancelled that is still wanted.
+        //
+        // Only a league this reconcile has news about is touched. A league whose feed did not answer is absent from
+        // the slates, and its watches are left alone: the reconcile knows nothing about them, and cancelling work
+        // because a feed is down is the opposite of what the user asked for.
+        val leaguesWithNews = slates.mapTo(mutableSetOf()) { it.league }
         for (gameId in scheduled.keys) {
-            if (gameId !in wantedIds) workManager.cancelUniqueWork(watchName(gameId))
+            if (GameId.fromKey(gameId).league in leaguesWithNews && gameId !in wantedIds) {
+                workManager.cancelUniqueWork(watchName(gameId))
+            }
         }
 
         for (game in wanted) {
@@ -207,6 +219,13 @@ class WorkManagerGameWatchScheduler(
         const val RECONCILE_NAME = "daily-reconcile"
         const val RECONCILE_INTERVAL_HOURS = 12L
 
+        /**
+         * The unique name of a game's watch: [WATCH_PREFIX] and the game's qualified key.
+         *
+         * `watch-2025020123` is hockey's and is unchanged from the builds before football, so the work already queued
+         * on a phone is recognised, moved and cancelled as it always was rather than duplicated beside a new copy.
+         * Football's is `watch-nfl:401873107`.
+         */
         fun watchName(gameId: String): String = WATCH_PREFIX + gameId
     }
 }
@@ -241,7 +260,11 @@ class GameWatchWorker(
     }
 
     companion object {
-        /** The game this watch is for. */
+        /**
+         * The game this watch is for, as its qualified key: `2025020123` for hockey, `nfl:401873107` for football.
+         *
+         * An input with no league is hockey's, which is how every watch an earlier build enqueued reads.
+         */
         const val KEY_GAME_ID = "net.montycasa.roux.GAME_ID"
     }
 }

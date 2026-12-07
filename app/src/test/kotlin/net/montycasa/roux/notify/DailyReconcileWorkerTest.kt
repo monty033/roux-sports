@@ -19,6 +19,7 @@ import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.notify.GameWatchScheduler
+import net.montycasa.roux.domain.notify.LeagueSlate
 import net.montycasa.roux.domain.repo.ScoresRepository
 import net.montycasa.roux.domain.repo.TeamAlertPreferences
 import okio.Path.Companion.toPath
@@ -76,7 +77,7 @@ class DailyReconcileWorkerTest {
     private class RecordingScheduler : GameWatchScheduler {
         data class Call(
             val now: Instant,
-            val day: ScoreDay,
+            val slates: List<LeagueSlate>,
             val alertPreferences: (TeamKey) -> TeamAlertPreferences,
         )
 
@@ -84,10 +85,10 @@ class DailyReconcileWorkerTest {
 
         override suspend fun reconcile(
             now: Instant,
-            day: ScoreDay,
+            slates: List<LeagueSlate>,
             alertPreferences: (TeamKey) -> TeamAlertPreferences,
         ) {
-            calls += Call(now, day, alertPreferences)
+            calls += Call(now, slates, alertPreferences)
         }
 
         override suspend fun watchAgain(
@@ -129,6 +130,19 @@ class DailyReconcileWorkerTest {
                 },
             ).build()
 
+    /** Football's feed, answering nothing: this test is about the worker's body, not about football's slate. */
+    private class NoNflScores : ScoresRepository {
+        override suspend fun loadDay(
+            date: String,
+            today: String,
+        ): Loadable<ScoreDay> = Loadable(null, Freshness.Missing, null)
+
+        override suspend fun prefetchAdjacent(
+            date: String,
+            today: String,
+        ) = Unit
+    }
+
     private fun reconciler(
         scores: ScoresRepository,
         scheduler: GameWatchScheduler,
@@ -136,6 +150,7 @@ class DailyReconcileWorkerTest {
     ) = GameWatchReconciler(
         preferences = preferences,
         scores = scores,
+        nflScores = NoNflScores(),
         scheduler = scheduler,
         clock =
             object : Clock {
@@ -163,7 +178,11 @@ class DailyReconcileWorkerTest {
 
             assertTrue("a completed reconcile reports success", result is ListenableWorker.Result.Success)
             val call = scheduler.calls.single()
-            assertEquals("the whole slate is handed over, not just a game id", slate, call.day)
+            assertEquals(
+                "the whole slate is handed over, not just a game id",
+                listOf(LeagueSlate(League.NHL, slate)),
+                call.slates,
+            )
             assertEquals("and the clock the reconciler was given", now, call.now)
         }
 
