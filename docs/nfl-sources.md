@@ -251,6 +251,23 @@ under the names the parsers read. Two in-progress states exist, not four.
 | `STATUS_POSTPONED` | **not observed** | — |
 | `STATUS_CANCELED` | **not observed** | — |
 
+### 2. Break capture (2026-12-06): halftime has a state, a quarter break does not
+
+Taken by hand during Sunday Night Football, HOU @ PIT (event `401873107`), in `fx-nfl/2026-12-06/live/`.
+
+| question | answer | evidence |
+|---|---|---|
+| Does the scoreboard state halftime? | **yes** | `scoreboard-halftime.json`: `STATUS_HALFTIME`, state `in`, completed `false`, period 2, clock `0:00` |
+| Does it state the end of a quarter? | **no** | sampled every ten seconds: period 3 at `0:53` then period 4 at `15:00`, with no `STATUS_END_PERIOD` between. `scoreboard-quarter-transition.json` |
+| What else marks a break? | `situation.lastPlay` | `"END QUARTER 3"`, `type.text` `End Period`; at halftime `"END QUARTER 2"`, `type.text` `End of Half` |
+| Is `situation` present at halftime? | **yes, and stale** | down 1, distance 11 — the last snap's values. A break must not be read as a live down and distance |
+| Does the summary agree with the scoreboard at a break? | **no** | at the quarter transition the summary still said period 3, `0:53`. It lags; the scoreboard is the source |
+
+Consequence for alerts: halftime can key on a state name, a quarter break cannot. It is only visible as a period
+change between polls, or as `lastPlay`'s "End Period" until the next snap, so a quarter-break alert either arrives
+late or is missed entirely when the app was not polling. The census test still reads the original seven scoreboards,
+so its assertions are unchanged; these files are read by the break tests that follow.
+
 Eight of the states the step asks for are not observed in this corpus, so no model may claim them. Overtime is
 observed **only as a finished game** (period 5, `Final/OT`), never while it was being played, so an in-progress
 overtime state is still unproven and its clock and situation are unknown. Two overtime finals are now observed, one
@@ -391,8 +408,9 @@ fixtures are censused, one table per question, each with the command that produc
 a guess:
 
 - The `status.type.name` values actually used across all states, including halftime, end of period, delayed, postponed
-  and overtime. **Partly answered:** 1.3b records scheduled, in progress and final, and an overtime final appears in
-  `sunday-b`. Halftime, end of period, delayed, postponed, canceled and in-progress overtime are still unobserved.
+  and overtime. **Answered for halftime and end of period** by the 2026-12-06 break capture above: halftime is a state
+  of its own, a quarter break has none, and the summary lags the scoreboard at both. Delayed, postponed, canceled and
+  in-progress overtime are still unobserved.
 - Where the live situation lives (`competitions[].situation`: `down`, `distance`, `yardLine`, `possession`, `isRedZone`)
   and whether it exists outside an in-progress game. **Answered by 1.3b:** only on an in-progress event, never on a
   scheduled or final one.
