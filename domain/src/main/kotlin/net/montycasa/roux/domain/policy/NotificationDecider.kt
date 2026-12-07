@@ -38,12 +38,17 @@ sealed interface Alert {
      * [goalCount] is the score total, which is also the value the claim is made against. [awayScore]
      * and [homeScore] are kept so the notifier can word the alert without a second lookup; they are
      * null only when the feed omitted a score, in which case no goal alert is produced at all.
+     *
+     * [playText] is football's own sentence for the play, from the scoring summary (`Jahmyr Gibbs 1 Yd Rush (Jake
+     * Bates Kick)`). It is null when the summary could not name the play - hockey never has one - and the notifier
+     * then states the plain "Score" or "Goal" it always did. The sentence is never rewritten here: it is the feed's.
      */
     data class Goal(
         override val gameId: GameId,
         val goalCount: Int,
         val awayScore: Int?,
         val homeScore: Int?,
+        val playText: String? = null,
     ) : Alert
 
     /**

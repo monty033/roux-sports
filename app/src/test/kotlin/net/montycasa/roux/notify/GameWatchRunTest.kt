@@ -14,12 +14,18 @@ import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.GameId
 import net.montycasa.roux.domain.model.GameState
 import net.montycasa.roux.domain.model.League
+import net.montycasa.roux.domain.model.NflGameClub
+import net.montycasa.roux.domain.model.NflGameDetail
+import net.montycasa.roux.domain.model.NflGameStatus
+import net.montycasa.roux.domain.model.NflScoringPlay
+import net.montycasa.roux.domain.model.NflScoringQuarter
 import net.montycasa.roux.domain.model.PeriodInfo
 import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.notify.GameWatchScheduler
 import net.montycasa.roux.domain.policy.Alert
+import net.montycasa.roux.domain.repo.NflGameDetailRepository
 import net.montycasa.roux.domain.repo.NotificationLedgerEntry
 import net.montycasa.roux.domain.repo.PreferencesRepository
 import net.montycasa.roux.domain.repo.ScoresRepository
@@ -179,6 +185,50 @@ class GameWatchRunTest {
         )
 
     /**
+     * A football summary the test controls, and a record of when it was asked for: the watcher must fetch it only for
+     * a football score that is due, never for hockey and never for a pass with nothing to announce.
+     */
+    private class FakeNflDetail(
+        private val answer: () -> Loadable<NflGameDetail?> = { Loadable(null, Freshness.Missing, null) },
+    ) : NflGameDetailRepository {
+        val loads = CopyOnWriteArrayList<GameId>()
+        val refreshes = CopyOnWriteArrayList<GameId>()
+
+        override suspend fun load(
+            gameId: GameId,
+            state: GameState,
+        ): Loadable<NflGameDetail?> {
+            loads += gameId
+            return answer()
+        }
+
+        override suspend fun refresh(
+            gameId: GameId,
+            state: GameState,
+        ): Loadable<NflGameDetail?> {
+            refreshes += gameId
+            return answer()
+        }
+    }
+
+    /** A summary stating exactly [plays], with no other section the watcher reads. */
+    private fun summary(vararg plays: NflScoringPlay) =
+        NflGameDetail(
+            status = NflGameStatus.Live(detail = "Q4 2:00"),
+            away = NflGameClub(TeamRef(TeamKey(League.NFL, "PHI"))),
+            home = NflGameClub(TeamRef(TeamKey(League.NFL, "DAL"))),
+            scoring = if (plays.isEmpty()) emptyList() else listOf(NflScoringQuarter(number = 4, plays = plays.toList())),
+        )
+
+    private fun play(
+        away: Int?,
+        home: Int?,
+        text: String,
+    ) = NflScoringPlay(clock = "2:00", teamAbbrev = "PHI", isHome = false, text = text, awayScore = away, homeScore = home)
+
+    private fun details(vararg plays: NflScoringPlay) = FakeNflDetail { Loadable<NflGameDetail?>(summary(*plays), Freshness.Fresh, null) }
+
+    /**
      * Alerts are opt-in now, so a test that expects one has to ask for it. Until this helper existed these fixtures
      * relied on the old default being on, which made "nothing posted" and "the alert was off" look identical.
      */
@@ -191,17 +241,22 @@ class GameWatchRunTest {
         scheduler: GameWatchScheduler,
         poster: AlertPoster,
         preferences: PreferencesRepository,
+        details: NflGameDetailRepository = FakeNflDetail(),
+        clock: Clock = fixedClock(now),
     ) = GameWatchRun(
         preferences = preferences,
         scores = scores,
         scheduler = scheduler,
         poster = poster,
-        clock =
-            object : Clock {
-                override fun now(): Instant = now
-            },
+        clock = clock,
+        nflGameDetail = details,
         zone = zone,
     )
+
+    private fun fixedClock(instant: Instant) =
+        object : Clock {
+            override fun now(): Instant = instant
+        }
 
     @Test
     fun aLiveFavouriteIsClaimedAndAnnouncedOnce() =
@@ -504,6 +559,7 @@ class GameWatchRunTest {
                         object : Clock {
                             override fun now(): Instant = Instant.parse("2025-01-02T05:30:00Z")
                         },
+                    nflGameDetail = FakeNflDetail(),
                     zone = zone,
                 )
 
@@ -737,5 +793,193 @@ class GameWatchRunTest {
                 30.seconds,
                 scheduler.repeated.single().second,
             )
+        }
+
+    @Test
+    fun theSummaryIsFetchedOnlyWhenFootballHasAScoreToAnnounce() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(TeamKey(League.NFL, "PHI"), TeamAlertPreferences(goals = true))
+            preferences.setTeamAlertPreferences(TeamKey(League.NHL, "TOR"), TeamAlertPreferences(goals = true))
+            // The summary names the play, so the score is claimed and the next pass has nothing due.
+            val details = FakeNflDetail { Loadable<NflGameDetail?>(summary(play(7, 0, "Jahmyr Gibbs 1 Yd Rush")), Freshness.Fresh, null) }
+            var slate: Game = football(away = 0, home = 0)
+            val pass =
+                run(
+                    FakeScores { Loadable(day(slate), Freshness.Fresh, null) },
+                    RecordingScheduler(),
+                    RecordingPoster(),
+                    preferences,
+                    details,
+                )
+
+            // First sight of a football game records a baseline, and there is no score above it yet.
+            pass.run(footballId)
+            assertEquals("no score due, no summary", emptyList<GameId>(), details.refreshes.toList())
+
+            slate = football(away = 7, home = 0)
+            pass.run(footballId)
+            assertEquals(
+                "a football score is due, so the summary is read",
+                listOf(GameId(League.NFL, footballId)),
+                details.refreshes.toList(),
+            )
+
+            pass.run(footballId)
+            assertEquals("the same score again is not news", 1, details.refreshes.size)
+
+            // Hockey's score never reads a football summary: its first sight is a baseline and its goal is the
+            // scoreboard's own alert.
+            var hockeyScore = 1
+            val hockeyPass =
+                run(
+                    FakeScores { Loadable(day(game(away = hockeyScore, home = 0)), Freshness.Fresh, null) },
+                    RecordingScheduler(),
+                    RecordingPoster(),
+                    preferences,
+                    details,
+                )
+            hockeyPass.run(gameId)
+            hockeyScore = 2
+            hockeyPass.run(gameId)
+            assertEquals("hockey never asks for a summary", 1, details.refreshes.size)
+        }
+
+    /** Patrick's ruling: the wait is two minutes from the first sighting, and it has to survive WorkManager's passes. */
+    @Test
+    fun thePendingScoreTimePersistsBetweenRunsAndTheScoreIsNeverLost() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(TeamKey(League.NFL, "PHI"), TeamAlertPreferences(goals = true))
+            preferences.setNotificationLedgerEntry(
+                "nfl:$footballId",
+                NotificationLedgerEntry(lastNotifiedGoalCount = 0, startNotified = true, updatedAt = now),
+            )
+            val details = FakeNflDetail { Loadable<NflGameDetail?>(summary(), Freshness.Fresh, null) }
+            val poster = RecordingPoster()
+            var currentTime = now
+            val clock =
+                object : Clock {
+                    override fun now(): Instant = currentTime
+                }
+            val pass =
+                run(
+                    FakeScores { Loadable(day(football(away = 7, home = 0)), Freshness.Fresh, null) },
+                    RecordingScheduler(),
+                    poster,
+                    preferences,
+                    details,
+                    clock,
+                )
+
+            assertEquals("the summary has no play yet, so nothing is stated", 0, pass.run(footballId).posted)
+            assertEquals(
+                "the first sighting is recorded",
+                now,
+                preferences.getNotificationLedgerEntry("nfl:$footballId")!!.pendingScoreSeenAt,
+            )
+
+            currentTime = now + 1.minutes
+            assertEquals("inside the two minutes it still waits", 0, pass.run(footballId).posted)
+            assertEquals(
+                "and the wait is measured from the first sighting, not restarted",
+                now,
+                preferences.getNotificationLedgerEntry("nfl:$footballId")!!.pendingScoreSeenAt,
+            )
+
+            currentTime = now + 2.minutes
+            assertEquals("two minutes later the score is stated rather than lost", 1, pass.run(footballId).posted)
+            assertEquals(
+                listOf<Alert>(Alert.Goal(GameId(League.NFL, footballId), goalCount = 7, awayScore = 7, homeScore = 0)),
+                poster.posted.toList(),
+            )
+            val ledger = preferences.getNotificationLedgerEntry("nfl:$footballId")!!
+            assertEquals("the scoreboard total is claimed", 7, ledger.lastNotifiedGoalCount)
+            assertNull("and nothing is waiting any more", ledger.pendingScoreSeenAt)
+        }
+
+    @Test
+    fun aPendingStampLeftAfterTheScoreWasSettledIsCleared() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(TeamKey(League.NFL, "PHI"), TeamAlertPreferences(goals = true))
+            // A crash after the total was claimed would leave the wait behind; the next pass has no score to
+            // announce and must clear it, or a later score would skip its own wait.
+            preferences.setNotificationLedgerEntry(
+                "nfl:$footballId",
+                NotificationLedgerEntry(
+                    lastNotifiedGoalCount = 7,
+                    startNotified = true,
+                    updatedAt = now,
+                    pendingScoreSeenAt = now - 1.minutes,
+                ),
+            )
+            val details = FakeNflDetail { Loadable<NflGameDetail?>(summary(), Freshness.Fresh, null) }
+
+            run(
+                FakeScores { Loadable(day(football(away = 7, home = 0)), Freshness.Fresh, null) },
+                RecordingScheduler(),
+                RecordingPoster(),
+                preferences,
+                details,
+            ).run(footballId)
+
+            assertNull(
+                "nothing is waiting when the score is already announced",
+                preferences.getNotificationLedgerEntry("nfl:$footballId")!!.pendingScoreSeenAt,
+            )
+            assertEquals("and no summary was fetched", emptyList<GameId>(), details.refreshes.toList())
+        }
+
+    @Test
+    fun eachPlayIsClaimedAndAnnouncedUnderTheFootballLedger() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(TeamKey(League.NFL, "PHI"), TeamAlertPreferences(goals = true))
+            preferences.setNotificationLedgerEntry(
+                "nfl:$footballId",
+                NotificationLedgerEntry(lastNotifiedGoalCount = 0, startNotified = true, updatedAt = now),
+            )
+            val poster = RecordingPoster()
+            val details =
+                details(
+                    play(3, 0, "Jake Bates 42 Yd Field Goal"),
+                    play(10, 0, "Jahmyr Gibbs 1 Yd Rush (Jake Bates Kick)"),
+                )
+            val pass =
+                run(
+                    FakeScores { Loadable(day(football(away = 10, home = 0)), Freshness.Fresh, null) },
+                    RecordingScheduler(),
+                    poster,
+                    preferences,
+                    details,
+                )
+
+            assertEquals("both plays are news", 2, pass.run(footballId).posted)
+            assertEquals(
+                listOf(
+                    Alert.Goal(
+                        GameId(League.NFL, footballId),
+                        goalCount = 3,
+                        awayScore = 3,
+                        homeScore = 0,
+                        playText = "Jake Bates 42 Yd Field Goal",
+                    ),
+                    Alert.Goal(
+                        GameId(League.NFL, footballId),
+                        goalCount = 10,
+                        awayScore = 10,
+                        homeScore = 0,
+                        playText = "Jahmyr Gibbs 1 Yd Rush (Jake Bates Kick)",
+                    ),
+                ),
+                poster.posted.toList(),
+            )
+            assertEquals(
+                "each play's total was claimed in order, under the league-qualified key",
+                10,
+                preferences.getNotificationLedgerEntry("nfl:$footballId")!!.lastNotifiedGoalCount,
+            )
+            assertNull("nothing was written into hockey's namespace", preferences.getNotificationLedgerEntry(footballId))
         }
 }

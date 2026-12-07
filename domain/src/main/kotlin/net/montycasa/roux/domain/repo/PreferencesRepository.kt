@@ -51,6 +51,11 @@ object UpcomingLead {
  *
  * [lastIntermissionNotified] is the highest period whose intermission has been announced; 0 means none. The other
  * two flags read false for a game whose entry predates them.
+ *
+ * [pendingScoreSeenAt] is football's: the first moment the scoreboard showed a score whose scoring play the summary
+ * had not published yet. Null means no score is waiting. It is not a claim - nothing has been announced - it only
+ * bounds how long the watcher waits before stating the plain score. A record written before it existed reads null,
+ * which is "nothing pending", so an older install is unaffected.
  */
 data class NotificationLedgerEntry(
     val lastNotifiedGoalCount: Int,
@@ -59,6 +64,7 @@ data class NotificationLedgerEntry(
     val finalNotified: Boolean = false,
     val lastIntermissionNotified: Int = 0,
     val upcomingNotified: Boolean = false,
+    val pendingScoreSeenAt: Instant? = null,
 ) {
     /** True when the game was first seen without a score, so no total has ever been established. */
     val goalCountIsUnknown: Boolean get() = lastNotifiedGoalCount == UNKNOWN_GOAL_COUNT
@@ -163,6 +169,18 @@ interface PreferencesRepository {
     suspend fun setNotificationLedgerEntry(
         gameId: String,
         entry: NotificationLedgerEntry,
+    )
+
+    /**
+     * Record when a football score was first seen without a scoring play to name it, or clear it with null.
+     *
+     * This is not a claim: writing it announces nothing, and it must not disturb the announced total or the start,
+     * final and intermission claims. It exists so the two-minute wait for the summary survives between WorkManager
+     * runs; a store that could not keep it would restart the wait on every pass and never state the score.
+     */
+    suspend fun setPendingScoreSeenAt(
+        gameId: String,
+        at: Instant?,
     )
 
     /**

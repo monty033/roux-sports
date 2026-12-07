@@ -89,6 +89,18 @@ class GameWatchWorkerTest {
                 object : Clock {
                     override fun now(): Instant = Instant.parse("2025-01-02T02:00:00Z")
                 },
+            nflGameDetail =
+                object : net.montycasa.roux.domain.repo.NflGameDetailRepository {
+                    override suspend fun load(
+                        gameId: net.montycasa.roux.domain.model.GameId,
+                        state: net.montycasa.roux.domain.model.GameState,
+                    ) = Loadable<net.montycasa.roux.domain.model.NflGameDetail?>(null, Freshness.Missing, null)
+
+                    override suspend fun refresh(
+                        gameId: net.montycasa.roux.domain.model.GameId,
+                        state: net.montycasa.roux.domain.model.GameState,
+                    ) = Loadable<net.montycasa.roux.domain.model.NflGameDetail?>(null, Freshness.Missing, null)
+                },
         )
 
     private fun worker(

@@ -226,6 +226,10 @@ class DataStorePreferencesRepository(
             finalNotified = preferences[finalNotifiedKey(gameId)] ?: false,
             lastIntermissionNotified = preferences[intermissionNotifiedKey(gameId)] ?: 0,
             upcomingNotified = preferences[upcomingNotifiedKey(gameId)] ?: false,
+            // Absent is football's "no score is waiting", which is what every entry written before this key existed
+            // means; a required key would turn those entries into no entries at all.
+            pendingScoreSeenAt =
+                preferences[pendingScoreSeenAtKey(gameId)]?.let { Instant.fromEpochMilliseconds(it) },
         )
     }
 
@@ -242,6 +246,29 @@ class DataStorePreferencesRepository(
             preferences[finalNotifiedKey(gameId)] = entry.finalNotified
             preferences[intermissionNotifiedKey(gameId)] = entry.lastIntermissionNotified
             preferences[upcomingNotifiedKey(gameId)] = entry.upcomingNotified
+            val pending = entry.pendingScoreSeenAt
+            if (pending == null) {
+                preferences.remove(pendingScoreSeenAtKey(gameId))
+            } else {
+                preferences[pendingScoreSeenAtKey(gameId)] = pending.toEpochMilliseconds()
+            }
+        }
+    }
+
+    override suspend fun setPendingScoreSeenAt(
+        gameId: String,
+        at: Instant?,
+    ) {
+        requireWritable()
+        store.edit { preferences ->
+            preferences[VERSION] = PREFERENCES_VERSION
+            // A wait is not a claim: the announced total, the start and the other claims are all left exactly as they
+            // are. Writing null removes the key, which reads back as "nothing pending" like any older entry.
+            if (at == null) {
+                preferences.remove(pendingScoreSeenAtKey(gameId))
+            } else {
+                preferences[pendingScoreSeenAtKey(gameId)] = at.toEpochMilliseconds()
+            }
         }
     }
 
@@ -479,6 +506,7 @@ class DataStorePreferencesRepository(
                 preferences.remove(finalNotifiedKey(gameId))
                 preferences.remove(intermissionNotifiedKey(gameId))
                 preferences.remove(upcomingNotifiedKey(gameId))
+                preferences.remove(pendingScoreSeenAtKey(gameId))
             }
         }
     }
@@ -606,6 +634,8 @@ class DataStorePreferencesRepository(
 
     private fun upcomingNotifiedKey(gameId: String) = booleanPreferencesKey(UPCOMING_NOTIFIED_PREFIX + requireUsableGameId(gameId))
 
+    private fun pendingScoreSeenAtKey(gameId: String) = longPreferencesKey(PENDING_SCORE_SEEN_PREFIX + requireUsableGameId(gameId))
+
     private fun goalCountKey(gameId: String) = intPreferencesKey(GOAL_COUNT_PREFIX + requireUsableGameId(gameId))
 
     private fun startNotifiedKey(gameId: String) = booleanPreferencesKey(START_NOTIFIED_PREFIX + requireUsableGameId(gameId))
@@ -625,6 +655,9 @@ class DataStorePreferencesRepository(
         const val FINAL_NOTIFIED_PREFIX = "ledger_final_"
         const val INTERMISSION_NOTIFIED_PREFIX = "ledger_intermission_"
         const val UPCOMING_NOTIFIED_PREFIX = "ledger_upcoming_"
+
+        // Football's wait for the scoring summary. A new key, never a rename: an absent one is "not pending".
+        const val PENDING_SCORE_SEEN_PREFIX = "ledger_pending_score_seen_"
 
         val GAME_ID = Regex("[A-Za-z0-9._:-]{1,64}")
 

@@ -540,6 +540,48 @@ class DataStorePreferencesRepositoryTest {
         }
 
     @Test
+    fun aPendingFootballScoreRoundTripsAndAnAbsentKeyIsNotPending() =
+        runTest {
+            val directory = newDirectory()
+            val seenAt = Instant.parse("2026-12-06T18:30:00Z")
+            val entry =
+                NotificationLedgerEntry(
+                    lastNotifiedGoalCount = 3,
+                    startNotified = true,
+                    updatedAt = Instant.parse("2026-12-06T18:29:00Z"),
+                )
+
+            val first = newScope()
+            val repository = DataStorePreferencesRepository(directory, first)
+            repository.setNotificationLedgerEntry("nfl:401873107", entry)
+            assertNull(
+                "an entry written before the key existed means nothing is pending",
+                repository.getNotificationLedgerEntry("nfl:401873107")!!.pendingScoreSeenAt,
+            )
+
+            repository.setPendingScoreSeenAt("nfl:401873107", seenAt)
+            assertEquals(seenAt, repository.getNotificationLedgerEntry("nfl:401873107")!!.pendingScoreSeenAt)
+            assertEquals(
+                "recording a wait does not touch the announced total",
+                3,
+                repository.getNotificationLedgerEntry("nfl:401873107")!!.lastNotifiedGoalCount,
+            )
+            closeScope(first)
+
+            // Through a new instance: the wait has to survive a WorkManager pass, which is a new process view of the file.
+            val second = newScope()
+            val reopened = openWhenReleased(directory, second)
+            assertEquals(seenAt, reopened.getNotificationLedgerEntry("nfl:401873107")!!.pendingScoreSeenAt)
+
+            reopened.setPendingScoreSeenAt("nfl:401873107", null)
+            assertNull(
+                "clearing it reads as nothing pending",
+                reopened.getNotificationLedgerEntry("nfl:401873107")!!.pendingScoreSeenAt,
+            )
+            closeScope(second)
+        }
+
+    @Test
     fun pruneRemovesOnlyEntriesOlderThanTheCutoff() =
         runTest {
             val directory = newDirectory()
@@ -559,6 +601,34 @@ class DataStorePreferencesRepositoryTest {
             // or the next goal gets announced twice.
             assertEquals(recent, repository.getNotificationLedgerEntry("2024010002"))
             closeScope(scope)
+        }
+
+    @Test
+    fun pruningARowAlsoRemovesFootballSPendingWait() =
+        runTest {
+            val directory = newDirectory()
+            val scope = newScope()
+            val repository = DataStorePreferencesRepository(directory, scope)
+            val at = Instant.parse("2025-01-01T00:00:00Z")
+            repository.setNotificationLedgerEntry("nfl:401873107", NotificationLedgerEntry(3, startNotified = true, updatedAt = at))
+            repository.setPendingScoreSeenAt("nfl:401873107", at)
+
+            repository.pruneNotificationLedger(Instant.parse("2025-01-02T00:00:00Z"), keep = emptySet())
+            closeScope(scope)
+
+            // The wait is not a ledger row the repository can read back, so the sweep is checked on the file: an
+            // orphaned key would outlive every game it belonged to.
+            val second = newScope()
+            val remaining =
+                openRawStore(directory, second)
+                    .data
+                    .first()
+                    .asMap()
+                    .keys
+                    .map { it.name }
+                    .filter { it.startsWith("ledger_pending_score_seen_") }
+            assertEquals(emptyList<String>(), remaining)
+            closeScope(second)
         }
 
     @Test

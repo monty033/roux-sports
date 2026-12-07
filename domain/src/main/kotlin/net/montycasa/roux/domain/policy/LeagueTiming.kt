@@ -51,6 +51,15 @@ data class LeagueTiming(
     val finalWindow: Duration,
     /** How long a finished game's deduplication record is kept after its last write. */
     val ledgerRetention: Duration,
+    /**
+     * How long a new score waits for the scoring summary to name the play before the plain score is announced.
+     *
+     * Football only: the watcher reads the scoreboard, and the sentence that says what happened lives in the summary,
+     * which the feed publishes a little late. Ruled by Patrick on 2026-12-07: at most **two minutes** after the
+     * scoreboard total first moved, so no score is ever lost. Hockey never fetches a summary and never waits, so its
+     * value is zero: a hockey score is the alert it always was.
+     */
+    val scoreSummaryWait: Duration,
 ) {
     companion object {
         /** Hockey: the values in force before the league was a parameter, unchanged. */
@@ -82,6 +91,8 @@ data class LeagueTiming(
                 // Long enough for the longest game plus the pass that follows the horn.
                 finalWindow = 6.hours,
                 ledgerRetention = 24.hours,
+                // Hockey's score alert never waits for a summary, because no summary is fetched: see the property.
+                scoreSummaryWait = Duration.ZERO,
             )
 
         /**
@@ -105,6 +116,9 @@ data class LeagueTiming(
                 // Football standings change only when a game ends, a few days a week.
                 liveStandingsAge = 30.minutes,
                 idleStandingsAge = 6.hours,
+                // Patrick's ruling of 2026-12-07: the play may take a moment to reach the summary, so give it two
+                // minutes from the scoreboard's first move, then state the plain score so nothing is lost.
+                scoreSummaryWait = 2.minutes,
             )
 
         /** The timing for [league]; the one place a league is turned into its numbers. */

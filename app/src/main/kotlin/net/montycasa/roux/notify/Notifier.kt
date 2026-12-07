@@ -167,7 +167,21 @@ class Notifier(
                     base(id, channel, alert.gameId.value)
                         .setContentTitle(title)
                         .setContentText(
-                            context.getString(if (football) R.string.notify_score_text else R.string.notify_goal_text),
+                            when {
+                                // Football's sentence is the feed's own: it says who scored and how. It is used as
+                                // published, with no play-type prefix invented here.
+                                football && alert.playText != null -> {
+                                    context.getString(R.string.notify_score_play_text, alert.playText)
+                                }
+
+                                football -> {
+                                    context.getString(R.string.notify_score_text)
+                                }
+
+                                else -> {
+                                    context.getString(R.string.notify_goal_text)
+                                }
+                            },
                         ).build()
                 }
 
@@ -259,8 +273,18 @@ class Notifier(
                 // Never posted, so the id is only asked for by the exhaustive when; it shares the goal's, as it always did.
                 is Alert.Baseline -> GOAL_KIND
             }
+        val base = alert.gameId.value.hashCode() * KINDS + kind
+        // Football can score twice between polls, and each play's sentence is its own news. Hockey keeps one line per
+        // game that reads as the current score; a football score line is a fact about a play, so each total gets its
+        // own notification rather than replacing the one before it. Everything else stays keyed as it always was.
+        val id =
+            if (alert is Alert.Goal && alert.gameId.league == League.NFL) {
+                base * 31 + alert.goalCount
+            } else {
+                base
+            }
         // Positive because a PendingIntent request code must be; a collision only merges two games' updates.
-        return (alert.gameId.value.hashCode() * KINDS + kind) and Int.MAX_VALUE
+        return id and Int.MAX_VALUE
     }
 
     private fun base(
