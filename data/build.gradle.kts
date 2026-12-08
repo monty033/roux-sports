@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     kotlin("plugin.serialization")
@@ -71,5 +73,9 @@ tasks.check {
 }
 
 tasks.withType<Test>().configureEach {
+    // A hung test must fail its own task instead of holding the single CI runner until the runner's
+    // three-hour limit kills the job; the workflow's timeout-minutes never fired for a teardown hang.
+    // Fifteen minutes is more than three times the four-and-a-half-minute run on CI.
+    timeout.set(Duration.ofMinutes(15))
     systemProperty("roux.rootDir", rootDir.absolutePath)
 }

@@ -1,5 +1,6 @@
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import java.time.Duration
 import java.util.Properties
 
 plugins {
@@ -215,6 +216,13 @@ dependencies {
     testImplementation(libs.roborazzi)
     testImplementation(libs.roborazzi.compose)
     testImplementation(libs.roborazzi.junit.rule)
+}
+
+// A hung test must fail its own task instead of holding the single CI runner until the runner's
+// three-hour limit kills the job; the workflow's timeout-minutes never fired for a teardown hang.
+// Fifteen minutes is more than three times the four-and-a-half-minute run on CI.
+tasks.withType<Test>().configureEach {
+    timeout.set(Duration.ofMinutes(15))
 }
 
 tasks.matching { it.name == "testDebugUnitTest" }.configureEach {
