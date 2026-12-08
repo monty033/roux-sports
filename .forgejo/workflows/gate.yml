@@ -39,15 +39,38 @@ jobs:
           nix --version
           nix develop --command bash -c 'java -version 2>&1 | head -1; echo "ANDROID_HOME=${ANDROID_HOME:-unset}"'
 
-      - name: Run the canonical gate
-        # One worker: the runner has two cores and eight gigabytes, and Gradle's default parallelism
-        # is what pushes a build that size into the OOM killer.
+      - name: Build, lint and assemble
+        # The two Gradle invocations here are one gate, not two: the same tasks a person runs
+        # by hand, split so that the compile heap is released before the test workers start.
+        #
+        # Measured on 2026-12-07 from cold on an eight-core machine, using the cgroup's
+        # memory.peak for the whole process tree: the old command at its old settings peaked
+        # at 6.87 GB, a single invocation with a 2 GB daemon and in-process Kotlin at 4.99 GB,
+        # and these two invocations with the daemon stopped between them at 3.88 GB. The
+        # runner has two cores and eight gigabytes in total, shared with the CI server, and
+        # no swap; an earlier run was killed by the OOM killer after peaking at 7.8 GB.
+        #
+        # Kotlin compiles in-process, so a job starts no Kotlin compile daemon to outlive it.
         run: >
           nix develop --command ./gradlew
           --no-build-cache
           --max-workers=2
-          spotlessCheck lint testDebugUnitTest
-          :domain:test :data:test :app:assembleDebug
+          -Dorg.gradle.jvmargs="-Xmx2g -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=1g"
+          -Pkotlin.compiler.execution.strategy=in-process
+          spotlessCheck lint :app:assembleDebug
+
+      - name: Stop the build daemon before the tests
+        # The daemon keeps its heap after a build; the test worker needs that memory instead.
+        run: nix develop --command ./gradlew --stop
+
+      - name: Run the unit tests
+        run: >
+          nix develop --command ./gradlew
+          --no-build-cache
+          --max-workers=1
+          -Dorg.gradle.jvmargs="-Xmx1536m -Dfile.encoding=UTF-8 -XX:MaxMetaspaceSize=768m"
+          -Pkotlin.compiler.execution.strategy=in-process
+          testDebugUnitTest :domain:test :data:test
 
       - name: Summarise
         if: always()
@@ -67,4 +90,22 @@ jobs:
           done
           if [ -f app/build/reports/lint-results-debug.xml ]; then
             echo "- lint issues: $(grep -o '<issue[ >]' app/build/reports/lint-results-debug.xml | wc -l)"
+          fi
+
+      - name: Stop Gradle when the job ends
+        if: always()
+        # A Gradle daemon outlives the client by hours, and a leaked 2 GB daemon on the runner
+        # is the difference between free memory and the OOM killer for the next job. Kotlin
+        # compiles in-process here, so this job starts no Kotlin compile daemon; stop the
+        # Gradle daemon, and any Kotlin daemon whose working directory is this checkout. The
+        # cwd check keeps the step from touching another job's or another user's process.
+        run: |
+          nix develop --command ./gradlew --stop || true
+          if command -v pgrep >/dev/null 2>&1; then
+            for pid in $(pgrep -f '[K]otlinCompileDaemon' 2>/dev/null); do
+              cwd=$(readlink "/proc/$pid/cwd" 2>/dev/null) || continue
+              case "$cwd" in
+                "$PWD"|"$PWD"/*) kill "$pid" 2>/dev/null || true ;;
+              esac
+            done
           fi
