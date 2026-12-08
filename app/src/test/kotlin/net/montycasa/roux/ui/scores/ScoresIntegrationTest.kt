@@ -27,6 +27,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -39,8 +42,30 @@ import kotlin.time.Duration.Companion.hours
 @Config(sdk = [35], application = ScoresIntegrationApp::class, qualifiers = "en-rUS-w411dp-h923dp-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class ScoresIntegrationTest {
-    @get:Rule
     val rule = createComposeRule()
+
+    /**
+     * Closes the container after the Compose rule has disposed the screen, not before.
+     *
+     * A DataStore write runs the caller's transform in the caller's own context, so a preference
+     * written by the UI runs part of that write on this test's main thread. The container's write
+     * actor holds the store's single-process file lock while it waits for that transform. Closing
+     * the container from `@After` - which runs before the Compose rule's teardown, while the screen
+     * and its coroutines are still alive - parks this thread in `runBlocking`, so the transform can
+     * never run and the actor can never release the lock. Nesting the close outside the rule lets
+     * the rule cancel the screen's coroutines first, which cancels a write that is still in flight
+     * instead of leaving the container waiting for it.
+     */
+    @get:Rule
+    val rules: TestRule =
+        RuleChain
+            .outerRule(
+                object : ExternalResource() {
+                    override fun after() {
+                        runBlocking { app.container.close() }
+                    }
+                },
+            ).around(rule)
 
     private val app: ScoresIntegrationApp get() = RuntimeEnvironment.getApplication() as ScoresIntegrationApp
 
@@ -49,8 +74,6 @@ class ScoresIntegrationTest {
     fun tearDown() {
         SingletonImageLoader.get(app).shutdown()
         SingletonImageLoader.reset()
-        // The container owns the preference store's scope now, so closing the client alone would leave it running.
-        runBlocking { app.container.close() }
     }
 
     @Test
