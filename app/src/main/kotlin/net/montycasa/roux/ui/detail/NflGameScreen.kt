@@ -23,10 +23,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -542,8 +549,12 @@ private fun ScoringByQuarter(detail: NflGameDetail) {
 }
 
 /**
- * A play row: the scoring club's crest, then the clock and sentence, with the running score at the trailing edge. The
- * club is introduced by its crest here; no abbreviation is printed in this card.
+ * A play row: the scoring club's crest in the shared zero-height gutter, then the clock and sentence, with the running
+ * score at the trailing edge. The club is introduced by its crest here; no abbreviation is printed in this card.
+ *
+ * The crest is placed the way hockey places it: a zero-height [CrestGutter] holds it and an offset measured from the
+ * row and the sentence centres it on the sentence's first line, so a wrapped sentence keeps the crest on its first line
+ * and the row gains no height from the artwork.
  */
 @Composable
 private fun ScoringRow(
@@ -555,23 +566,41 @@ private fun ScoringRow(
 ) {
     val tag = "nflGame.scoring.$quarter.$index"
     val scoringTeam = if (play.isHome) home else away
+    var rowTopPx by remember { mutableFloatStateOf(0f) }
+    var textTopPx by remember { mutableFloatStateOf(0f) }
+    var textLineHeightPx by remember { mutableFloatStateOf(0f) }
+    val crestSizePx = with(LocalDensity.current) { ROW_CREST.toPx() }
+    val offsetPx =
+        crestOffsetPx(
+            rowTopPx = rowTopPx,
+            nameTopPx = textTopPx,
+            nameLineHeightPx = textLineHeightPx,
+            crestSizePx = crestSizePx,
+        )
     Row(
         Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
-            .testTag(tag),
+            .testTag(tag)
+            .onGloballyPositioned { coordinates -> rowTopPx = coordinates.positionInRoot().y },
         verticalAlignment = Alignment.Top,
     ) {
-        Box(
-            Modifier
-                .size(ROW_CREST)
-                .testTag("$tag.crest.${scoringTeam.abbrev}"),
+        CrestGutter(
+            tag = "$tag.crestGutter",
+            crestSize = ROW_CREST,
+            offsetPx = offsetPx,
         ) {
-            TeamLogo(
-                team = scoringTeam,
-                crestSize = ROW_CREST,
-                imageTag = "nflGame.logo.scoring.$quarter.$index.${scoringTeam.abbrev}",
-            )
+            Box(
+                Modifier
+                    .size(ROW_CREST)
+                    .testTag("$tag.crest.${scoringTeam.abbrev}"),
+            ) {
+                TeamLogo(
+                    team = scoringTeam,
+                    crestSize = ROW_CREST,
+                    imageTag = "nflGame.logo.scoring.$quarter.$index.${scoringTeam.abbrev}",
+                )
+            }
         }
         Spacer(Modifier.width(CREST_GAP))
         Column(Modifier.weight(1f)) {
@@ -589,10 +618,16 @@ private fun ScoringRow(
                     Modifier
                         .fillMaxWidth()
                         .padding(top = 2.dp)
+                        .onGloballyPositioned { coordinates -> textTopPx = coordinates.positionInRoot().y }
                         .testTag("$tag.text"),
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
+                onTextLayout = { layout ->
+                    if (layout.lineCount > 0) {
+                        textLineHeightPx = layout.getLineBottom(0) - layout.getLineTop(0)
+                    }
+                },
             )
         }
         Text(

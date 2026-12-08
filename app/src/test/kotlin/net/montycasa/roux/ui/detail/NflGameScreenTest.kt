@@ -227,6 +227,52 @@ class NflGameScreenTest {
     }
 
     @Test
+    fun aScoringCrestIsFortyFourAndItsGutterAddsNoRowHeight() {
+        show()
+
+        listOf(Triple(1, 0, "DET"), Triple(3, 1, "NO")).forEach { (quarter, index, abbrev) ->
+            val tag = "nflGame.scoring.$quarter.$index"
+            val gutter = rule.onNodeWithTag("$tag.crestGutter", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            assertEquals("gutter $quarter.$index must report zero height", 0f, (gutter.bottom - gutter.top).value, 0.01f)
+            val crest = rule.onNodeWithTag("$tag.crest.$abbrev", useUnmergedTree = true).getUnclippedBoundsInRoot()
+            assertEquals("crest $quarter.$index width", 44f, (crest.right - crest.left).value, 1f)
+            assertEquals("crest $quarter.$index height", 44f, (crest.bottom - crest.top).value, 1f)
+        }
+    }
+
+    @Test
+    fun aScoringCrestStaysOnTheFirstSentenceLineWhenTheSentenceWraps() {
+        val longText =
+            "Amon-Ra St. Brown 4 Yd pass from J. Goff (Jake Bates Kick) after the previous play was reviewed " +
+                "and a personal foul was declined"
+        val detail =
+            NflGameFixtures.finalDetail().let { detail ->
+                detail.copy(
+                    scoring =
+                        detail.scoring.map { quarter ->
+                            if (quarter.number != 1) {
+                                quarter
+                            } else {
+                                quarter.copy(plays = quarter.plays.map { it.copy(text = longText) })
+                            }
+                        },
+                )
+            }
+        show(detail = detail)
+
+        val layout = textLayout("nflGame.scoring.1.0.text")
+        assertTrue(
+            "the sentence must wrap for this test: text=${layout.layoutInput.text.text}",
+            layout.lineCount > 1,
+        )
+        val text = rule.onNodeWithTag("nflGame.scoring.1.0.text", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val crest = rule.onNodeWithTag("nflGame.scoring.1.0.crest.DET", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val firstLineCentre = text.top.value + (layout.getLineTop(0) + layout.getLineBottom(0)) / (2f * rule.density.density)
+        val crestCentre = (crest.top.value + crest.bottom.value) / 2f
+        assertEquals(firstLineCentre, crestCentre, 2f)
+    }
+
+    @Test
     fun everyStatWithBothNumbersDrawsASplitBarAndAMissingNumberDrawsNone() {
         show()
 
