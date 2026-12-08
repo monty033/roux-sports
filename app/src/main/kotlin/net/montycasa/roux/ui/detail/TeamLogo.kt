@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImage
 import net.montycasa.roux.domain.model.TeamRef
+import net.montycasa.roux.ui.common.CrestArtwork
 import net.montycasa.roux.ui.theme.LocalRouxCardTypography
 
 /**
@@ -66,7 +67,7 @@ internal fun TeamLogo(
             AsyncImage(
                 model = team.logoUrl,
                 contentDescription = null,
-                modifier = Modifier.matchParentSize().testTag(imageTag),
+                modifier = Modifier.requiredSize(crestSize * CrestArtwork.of(team.key.league)).testTag(imageTag),
                 contentScale = ContentScale.Fit,
                 onLoading = { loaded = false },
                 onError = { loaded = false },

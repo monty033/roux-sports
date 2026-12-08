@@ -228,8 +228,36 @@ Only where the sport or its feed genuinely differs:
 Everything else — geometry, type, colour meaning, control hierarchy, gesture, wording, failure treatment — is shared,
 and hockey decides it.
 
+## Adding a sport
+
+Hockey is the visual reference. A new sport is changed to match hockey, never the reverse; a change that moves an
+existing hockey screenshot is a shared component that was extended wrongly, not a new-sport decision.
+
+- **Crest slots are shared constants per screen.** A new sport uses the existing slot (44 dp in the game summaries and
+  scores rows, for example) and never introduces a slot size of its own. The slot, the circle and the abbreviation-badge
+  fallback are the same in every league.
+- **Visible crest size is normalised in one per-league place.** Football's real artwork covers a median 0.40 of a 44 dp
+  slot's area and hockey's 0.22, so football's artwork is drawn at `sqrt(0.22 / 0.40) ≈ 0.74` and hockey stays at 1.0 —
+  see `CrestArtwork.of(league)` in `app/.../ui/common/CrestArtwork.kt`. A new league measures its own clubs' ink-area
+  share, takes the median and gets `sqrt(0.22 / median)`, capped so no mark is cut by the circle. Record the method and
+  numbers in that one place, and verify by eye with real artwork on a device: the screenshot matrix draws abbreviations,
+  so it cannot show this.
+- **Reuse the shared row and placement components.** The crest in a scoring row sits in `CrestGutter`
+  (`app/.../ui/detail/PeriodBlock.kt`), which reports zero height and is offset onto the sentence's first line. A new
+  sport's summary uses that mechanism instead of drawing its own row geometry.
+- **Per-league numbers live in `LeagueTiming.of(league)`** (`domain/.../policy/LeagueTiming.kt`). Numbers the new
+  sport's plan does not state are hockey's; new numbers are ruled by the maintainer, not averaged in.
+- **Persisted keys are league-qualified, hockey keeps its bare keys.** Ledger, watch and alert keys carry the league
+  prefix (`nfl:<eventId>`), and hockey's existing strings are never renamed — see `docs/nfl-plan.md` Stage 2
+  (league-qualified identity) and the preferences prefix rule.
+- **Alert copy is per league, channels are shared.** Strings (`strings_notify.xml`, the football alert sheet) may name
+  the sport's own events; the notification channels and the delivery path are one implementation.
+- **Screenshots are additive.** A new sport adds `<league>-*` files under `app/src/test/screenshots/matrix/` and must
+  not modify a hockey image; a changed hockey golden in a new-sport change is a defect.
+- **Network hosts stay inside the league's existing sources.** A new sport adds only the hosts its own feed already
+  authorises, in its own client and allowlist; never widen another league's client to reach them
+  (`docs/nfl-sources.md`, `NetworkHostAuditTest`).
+
 ---
 
-_Adding a sport: build its screens from the shared components, run the screenshot matrix in both themes, and add a
-mutation for every rule the sport exercises. If a shared component cannot express the sport, change the component for
-both sports rather than forking it._
+If a shared component cannot express the sport, change the component for both sports rather than forking it.

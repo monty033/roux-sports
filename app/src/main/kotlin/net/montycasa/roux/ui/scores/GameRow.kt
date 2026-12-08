@@ -65,6 +65,7 @@ import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.ui.common.CAPSULE_BORDER
 import net.montycasa.roux.ui.common.CAPSULE_HORIZONTAL_PADDING
 import net.montycasa.roux.ui.common.CAPSULE_PADDING
+import net.montycasa.roux.ui.common.CrestArtwork
 import net.montycasa.roux.ui.common.LIVE_CLOCK_GAP
 import net.montycasa.roux.ui.common.LiveCapsule
 import net.montycasa.roux.ui.common.StateClock
@@ -409,7 +410,7 @@ internal fun TeamLogo(
             AsyncImage(
                 model = team.logoUrl,
                 contentDescription = null,
-                modifier = Modifier.matchParentSize().testTag(LOGO_TAG),
+                modifier = Modifier.requiredSize(crestSize * CrestArtwork.of(team.key.league)).testTag(LOGO_TAG),
                 contentScale = ContentScale.Fit,
                 onLoading = { loaded = false },
                 onError = { loaded = false },
