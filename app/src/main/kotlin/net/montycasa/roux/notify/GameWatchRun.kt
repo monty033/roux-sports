@@ -110,15 +110,12 @@ class GameWatchRun(
         val playing = game ?: return Outcome(posted = 0, failed = failure != null, retryAfter = pauseAsked(failure))
 
         // Both teams are asked, favourite or not: an alert switched on for either team is a request about this game.
-        // The alert is wanted if either team asked for it, because the user asked on a team that is playing.
-        val perTeam = listOf(playing.home.key, playing.away.key).map { preferences.getTeamAlertPreferences(it) }
+        // The alert is wanted if either team asked for it, because the user asked on a team that is playing. The
+        // merge also keeps the earliest reminder lead, so the two teams' answers cannot silently become thirty.
         val forAlert =
-            TeamAlertPreferences(
-                start = perTeam.any { it.start },
-                goals = perTeam.any { it.goals },
-                intermission = perTeam.any { it.intermission },
-                final = perTeam.any { it.final },
-                upcoming = perTeam.any { it.upcoming },
+            TeamAlertPreferences.forGame(
+                preferences.getTeamAlertPreferences(playing.home.key),
+                preferences.getTeamAlertPreferences(playing.away.key),
             )
         if (!forAlert.anyOn) return Outcome(posted = 0)
 
@@ -136,11 +133,19 @@ class GameWatchRun(
         // Keep following a game that has not finished - not only one the feed calls Live. A watch fires at the
         // scheduled start and the feed often still says Scheduled for the first minutes, so re-chaining only on
         // Live would end the chain exactly when the goals begin. A final ends the chain whatever happened above:
-        // the claim, not another pass, is what stops the alert repeating.
-        if (playing.state !is GameState.Final) {
+        // the claim, not another pass, is what stops the alert repeating. A reminder-only team ends it at the
+        // reminder: once the game has begun its window has closed and no other switch is on.
+        val start = playing.startTimeUtc
+        if (playing.state !is GameState.Final && forAlert.hasInGameAlert) {
             val cadence =
-                PollPolicy.nextDelay(now, slateDate ?: today, today, listOf(playing), timing)
-                    ?: DEFAULT_IN_PROGRESS_DELAY
+                if (playing.state is GameState.Scheduled && start != null && now < start) {
+                    // The next event is the listed start, so waiting to the start is what the chain is for;
+                    // the idle cadence would poll through a game that has not begun.
+                    start - now
+                } else {
+                    PollPolicy.nextDelay(now, slateDate ?: today, today, listOf(playing), timing)
+                        ?: DEFAULT_IN_PROGRESS_DELAY
+                }
             scheduler.watchAgain(gameId, maxOf(cadence, pauseAsked(failure) ?: Duration.ZERO))
         }
 
@@ -198,6 +203,7 @@ class GameWatchRun(
     ): Boolean =
         when (alert) {
             is Alert.GameStart -> preferences.claimStart(ledgerKey, alert.goalBaseline, now)
+            is Alert.Upcoming -> preferences.claimUpcoming(ledgerKey, now)
             is Alert.Goal -> preferences.claimGoal(ledgerKey, alert.goalCount, now)
             is Alert.Intermission -> preferences.claimIntermission(ledgerKey, alert.period, now)
             is Alert.Final -> preferences.claimFinal(ledgerKey, now)

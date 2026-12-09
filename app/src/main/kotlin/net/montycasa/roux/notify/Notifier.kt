@@ -17,6 +17,9 @@ import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.policy.Alert
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 
 /** What happened to an alert, so a caller can record it rather than guess. */
 sealed interface NotificationOutcome {
@@ -54,9 +57,13 @@ sealed interface NotificationOutcome {
  *
  * An id is derived from the game and the kind of alert, so a second goal replaces the first notification
  * for that game instead of stacking a second one: the score line is the news, not the history of it.
+ *
+ * [zone] is the zone a reminder states its start time in; it is a parameter so a test can fix the clock's
+ * words rather than depend on where the machine thinks it is.
  */
 class Notifier(
     private val context: Context,
+    private val zone: ZoneId = ZoneId.systemDefault(),
 ) : AlertPoster {
     private val notificationManager: NotificationManager =
         context.getSystemService(NotificationManager::class.java)
@@ -97,6 +104,15 @@ class Notifier(
                 NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
                 description = context.getString(R.string.notify_channel_intermission_description)
+            },
+        )
+        notificationManager.createNotificationChannel(
+            NotificationChannel(
+                GAME_REMINDER_CHANNEL,
+                context.getString(R.string.notify_channel_reminder),
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = context.getString(R.string.notify_channel_reminder_description)
             },
         )
     }
@@ -143,6 +159,24 @@ class Notifier(
                     base(id, channel, alert.gameId.value)
                         .setContentTitle(context.getString(R.string.notify_start_title, away, home))
                         .setContentText(context.getString(R.string.notify_start_text))
+                        .build()
+                }
+
+                is Alert.Upcoming -> {
+                    // The same words as a start, because it is the same game about to begin; the body states the
+                    // start time the decider verified, in the notifier's own zone.
+                    val startsAt =
+                        java.time.Instant
+                            .ofEpochSecond(alert.startsAt.epochSeconds, alert.startsAt.nanosecondsOfSecond.toLong())
+                            .atZone(zone)
+                            .format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
+                            // Newer locale data separates the time from AM/PM with a narrow no-break space. The
+                            // message is one line of ordinary words, so the space is made ordinary too.
+                            .replace('\u202F', ' ')
+                            .replace('\u00A0', ' ')
+                    base(id, channel, alert.gameId.value)
+                        .setContentTitle(context.getString(R.string.notify_start_title, away, home))
+                        .setContentText(context.getString(R.string.notify_upcoming_text, startsAt))
                         .build()
                 }
 
@@ -258,11 +292,17 @@ class Notifier(
         return NotificationOutcome.Posted(id)
     }
 
-    /** The id shown for a game and kind; also the request code of its tap target. */
+    /**
+     * The id shown for a game and kind; also the request code of its tap target.
+     *
+     * A reminder shares the start's id, so the start for one game replaces the reminder instead of stacking a
+     * second line about the same game. Every existing kind keeps the number it always had: changing one would
+     * renumber the notifications users already have in the shade.
+     */
     fun idOf(alert: Alert): Int {
         val kind =
             when (alert) {
-                is Alert.GameStart -> START_KIND
+                is Alert.GameStart, is Alert.Upcoming -> START_KIND
 
                 is Alert.Goal -> GOAL_KIND
 
@@ -322,6 +362,7 @@ class Notifier(
     private fun channelOf(alert: Alert): String =
         when (alert) {
             is Alert.GameStart -> GAME_START_CHANNEL
+            is Alert.Upcoming -> GAME_REMINDER_CHANNEL
             is Alert.Goal -> GOALS_CHANNEL
             is Alert.Intermission -> INTERMISSION_CHANNEL
             is Alert.Final -> FINAL_CHANNEL
@@ -354,6 +395,7 @@ class Notifier(
 
     companion object {
         const val GAME_START_CHANNEL = "game_start"
+        const val GAME_REMINDER_CHANNEL = "game_reminders"
         const val GOALS_CHANNEL = "goals"
         const val INTERMISSION_CHANNEL = "intermissions"
         const val FINAL_CHANNEL = "final_scores"

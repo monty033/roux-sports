@@ -3,6 +3,8 @@
     <!-- Channel names and descriptions are user-visible in Android settings, so they say what arrives, not how it is produced. -->
     <string name="notify_channel_start">Game starts</string>
     <string name="notify_channel_start_description">When a game you follow begins.</string>
+    <string name="notify_channel_reminder">Game reminders</string>
+    <string name="notify_channel_reminder_description">When a game you follow is about to start.</string>
     <string name="notify_channel_goals">Goals</string>
     <string name="notify_channel_goals_description">When a game you follow has a new goal.</string>
     <string name="notify_channel_intermission">Intermissions</string>
@@ -28,6 +30,8 @@
     <string name="notify_final_so_title">Final/SO: %1$s</string>
     <string name="notify_start_title">%1$s at %2$s</string>
     <string name="notify_start_text">The game has started.</string>
+    <!-- The listed start time: "Starts at 7:00 PM". -->
+    <string name="notify_upcoming_text">Starts at %1$s</string>
     <!-- Period ordinal, away abbreviation, away score, home score, home abbreviation: "1st Intermission · TOR 2 – 1 MTL". -->
     <string name="notify_intermission_title">%1$s Intermission · %2$s %3$d – %4$d %5$s</string>
     <!-- Football's one named break: away abbreviation, away score, home abbreviation, home score. -->

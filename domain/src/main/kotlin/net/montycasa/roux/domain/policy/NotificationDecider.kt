@@ -33,6 +33,17 @@ sealed interface Alert {
     ) : Alert
 
     /**
+     * The game is about to start.
+     *
+     * [startsAt] is the listed start the notifier states, carried so the notifier words a moment the decider
+     * verified rather than looking the game up again.
+     */
+    data class Upcoming(
+        override val gameId: GameId,
+        val startsAt: Instant,
+    ) : Alert
+
+    /**
      * The score has moved past what was last announced.
      *
      * [goalCount] is the score total, which is also the value the claim is made against. [awayScore]
@@ -102,7 +113,11 @@ sealed interface Alert {
  *
  * The rules, in the order they are applied:
  *  - Preferences with no switch on produce nothing. Favourites play no part: a bell on any team is a request.
- *  - A game that is neither live nor final produces nothing.
+ *  - A game that is neither scheduled, pregame, live nor final produces nothing.
+ *  - A scheduled or pregame game gets its pre-game reminder when the reminder preference is on, the reminder
+ *    has not been claimed, the game has a listed start, the lead the user chose has elapsed, and the listed
+ *    start has not been reached. The last part is deliberate: at the listed start the start alert is the honest
+ *    next message, and a reminder posted after it would replace it with older news.
  *  - A final needs the final preference, an unclaimed final, both scores, and to be inside the recency window
  *    ([LeagueTiming.finalWindow] after the start, or - with no start time to measure from - an existing ledger entry). A
  *    missing score is no alert at all, and nothing is claimed for it. Without the window, a pass that can reach
@@ -134,6 +149,9 @@ class NotificationDecider {
     ): List<Alert> {
         if (!preferences.anyOn) return emptyList()
         if (game.state is GameState.Final) return decideFinal(game, ledger, preferences, now, timing)
+        if (game.state is GameState.Scheduled || game.state is GameState.Pre) {
+            return decideUpcoming(game, ledger, preferences, now)
+        }
         if (game.state !is GameState.Live) return emptyList()
 
         val away = game.awayScore
@@ -178,6 +196,26 @@ class NotificationDecider {
         }
         intermission?.let { alerts += it }
         return alerts
+    }
+
+    /**
+     * The reminder a game that has not started is due, or nothing.
+     *
+     * The window closes at the listed start: from that moment the start alert is the next message about the
+     * game, and a reminder arriving after it would replace the newer news with older.
+     */
+    private fun decideUpcoming(
+        game: Game,
+        ledger: NotificationLedgerEntry?,
+        preferences: TeamAlertPreferences,
+        now: Instant,
+    ): List<Alert> {
+        if (!preferences.upcoming) return emptyList()
+        if (ledger?.upcomingNotified == true) return emptyList()
+        val start = game.startTimeUtc ?: return emptyList()
+        if (now < UpcomingAlert.dueAt(start, preferences.upcomingLeadMinutes)) return emptyList()
+        if (now >= start) return emptyList()
+        return listOf(Alert.Upcoming(game.id, startsAt = start))
     }
 
     /**
