@@ -201,6 +201,73 @@ class ScoresScreenTest {
     }
 
     @Test
+    fun anEmptySelectedDayDoesNotDrawItsBannerOverANeighbourWithGames() {
+        // The NFL shape: the feed reports no date index at all, but the pager still holds the days it was built
+        // with under the league shown before, so Thursday and Friday sit side by side here. Friday loaded empty;
+        // Thursday's game is remembered in rowsByDate from when it was the selection.
+        val thursday = "2025-10-23"
+        val friday = "2025-10-24"
+        val thursdayGame =
+            game.copy(
+                id = GameId(League.NFL, "401671001"),
+                date = thursday,
+                home = TeamRef(TeamKey(League.NFL, "PHI"), name = "Philadelphia Eagles"),
+                away = TeamRef(TeamKey(League.NFL, "DAL"), name = "Dallas Cowboys"),
+            )
+        val seeded =
+            ScoresUiState(
+                selectedDate = friday,
+                today = friday,
+                freshness = Freshness.Fresh,
+                loadedDate = friday,
+                rows = emptyList(),
+                dateIndex = listOf(DateIndexEntry(thursday, 1), DateIndexEntry(friday, 0)),
+                rowsByDate = mapOf(thursday to listOf(thursdayGame), friday to emptyList()),
+            )
+        val picked = mutableListOf<String>()
+        launchScreen(seeded, onSelectDate = { picked += it })
+        rule.runOnIdle { suppliedState.value = seeded.copy(dateIndex = emptyList()) }
+        rule.waitForIdle()
+
+        rule.onRoot().performTouchInput { swipeRight() }
+        rule.waitForIdle()
+
+        assertEquals(listOf(thursday), picked)
+        rule.onNodeWithTag("scores.game.${thursdayGame.id.value}").assertIsDisplayed()
+        rule.onNodeWithText("No games on Fri, Oct 24").assertDoesNotExist()
+        rule.onNodeWithText("No games on Thu, Oct 23").assertDoesNotExist()
+    }
+
+    @Test
+    fun anUncachedNeighbourPageDoesNotClaimAnEmptyDayFromTheSelection() {
+        // Same retained pages as above, but Thursday was never loaded this session: nothing is known about it,
+        // so its page must not borrow Friday's loaded verdict while the swipe is in flight.
+        val thursday = "2025-10-23"
+        val friday = "2025-10-24"
+        val seeded =
+            ScoresUiState(
+                selectedDate = friday,
+                today = friday,
+                freshness = Freshness.Fresh,
+                loadedDate = friday,
+                rows = emptyList(),
+                dateIndex = listOf(DateIndexEntry(thursday, 1), DateIndexEntry(friday, 0)),
+                rowsByDate = mapOf(friday to emptyList()),
+            )
+        val picked = mutableListOf<String>()
+        launchScreen(seeded, onSelectDate = { picked += it })
+        rule.runOnIdle { suppliedState.value = seeded.copy(dateIndex = emptyList()) }
+        rule.waitForIdle()
+
+        rule.onRoot().performTouchInput { swipeRight() }
+        rule.waitForIdle()
+
+        assertEquals(listOf(thursday), picked)
+        rule.onNodeWithText("No games on Fri, Oct 24").assertDoesNotExist()
+        rule.onNodeWithText("No games on Thu, Oct 23").assertDoesNotExist()
+    }
+
+    @Test
     fun offSeasonCardNamesTheSeasonAndTheNextGamesAboveTheLastGames() {
         launchScreen(offSeasonCard)
 

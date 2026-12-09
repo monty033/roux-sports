@@ -85,7 +85,6 @@ fun ScoresScreen(
         remember(locale) {
             DateTimeFormatter.ofPattern("EEE, MMM d", locale).withZone(ZoneId.of("America/Toronto"))
         }
-    val dateLabel = remember(state.selectedDate, formatter) { LocalDate.parse(state.selectedDate).format(formatter) }
     // A fact about the *selected* day. Every page used to read it, so a neighbour whose games were already cached
     // swapped them for "Loading scores..." the instant the selection moved - two frames of an empty page in the
     // recording. The copy is decided per page below, where "does this page have anything to draw" is known.
@@ -216,6 +215,19 @@ fun ScoresScreen(
                         (if (rowsAreThisPage) state.rows else emptyList()).ifEmpty {
                             state.rowsByDate[pageDate].orEmpty()
                         }
+                    // The empty-day banner is decided per page, from that page's own date and rows: the selected
+                    // day's verdict must not be drawn over a neighbour's games while the pager is moving.
+                    val pageKnownEmpty =
+                        pageRows.isEmpty() &&
+                            ((rowsAreThisPage && !missing) || (pageDate != null && state.rowsByDate.containsKey(pageDate)))
+                    val pageEmptyDark =
+                        offSeason != null &&
+                            pageKnownEmpty &&
+                            pageDate != offSeason.lastGameDate &&
+                            pageDate != offSeason.openingNight?.date &&
+                            state.favoritesHint != FavoritesHint.NoFavouriteGames
+                    val pageEmptyDate = pageKnownEmpty && state.favoritesHint != FavoritesHint.NoFavouriteGames
+                    val pageDateLabel = pageDate?.let { LocalDate.parse(it).format(formatter) }.orEmpty()
                     // The indicator belongs to the page you are looking at, and only while that same day is being
                     // refreshed. A neighbour page loading in the background used to paint a spinner on whatever page
                     // happened to be on screen - that flash just after the settle is precisely this, not a layout jump.
@@ -273,12 +285,12 @@ fun ScoresScreen(
                                             )
                                         }
                                     }
-                                    if (emptyDark) {
+                                    if (pageEmptyDark) {
                                         item {
                                             Text(
                                                 offSeasonNextLabel?.let {
                                                     stringResource(R.string.scores_offseason_no_games, it)
-                                                } ?: stringResource(R.string.scores_empty_date, dateLabel),
+                                                } ?: stringResource(R.string.scores_empty_date, pageDateLabel),
                                                 modifier =
                                                     Modifier
                                                         .padding(Reach.EDGE_INSET_DP.dp)
@@ -286,10 +298,10 @@ fun ScoresScreen(
                                                 style = MaterialTheme.typography.titleMedium,
                                             )
                                         }
-                                    } else if (emptyDate) {
+                                    } else if (pageEmptyDate) {
                                         item {
                                             Text(
-                                                stringResource(R.string.scores_empty_date, dateLabel),
+                                                stringResource(R.string.scores_empty_date, pageDateLabel),
                                                 modifier = Modifier.padding(Reach.EDGE_INSET_DP.dp),
                                                 style = MaterialTheme.typography.titleMedium,
                                             )
