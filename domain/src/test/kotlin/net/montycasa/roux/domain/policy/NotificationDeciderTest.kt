@@ -75,12 +75,14 @@ class NotificationDeciderTest {
         updatedAt: Instant = now,
         finalNotified: Boolean = false,
         lastIntermission: Int = 0,
+        upcomingNotified: Boolean = false,
     ) = NotificationLedgerEntry(
         goalCount,
         startNotified,
         updatedAt,
         finalNotified = finalNotified,
         lastIntermissionNotified = lastIntermission,
+        upcomingNotified = upcomingNotified,
     )
 
     private fun period(
@@ -716,6 +718,93 @@ class NotificationDeciderTest {
         assertEquals(
             emptyList<Alert>(),
             decider.decide(secondHalf, ledger(lastIntermission = 2), preferences, now, LeagueTiming.NFL),
+        )
+    }
+
+    @Test
+    fun theReminderArrivesAtTheLeadForEachLegalLead() {
+        for (lead in listOf(15, 30, 60)) {
+            val start = now + 2.hours
+            val due = UpcomingAlert.dueAt(start, lead)
+            val preferences = TeamAlertPreferences(upcoming = true, upcomingLeadMinutes = lead)
+
+            assertEquals(
+                "a $lead-minute reminder is due at its own lead",
+                listOf<Alert>(Alert.Upcoming(gameId, startsAt = start)),
+                decider.decide(game(GameState.Scheduled, start = start), ledger(), preferences, due),
+            )
+        }
+    }
+
+    @Test
+    fun aReminderIsNotEarly() {
+        val start = now + 2.hours
+        val preferences = TeamAlertPreferences(upcoming = true, upcomingLeadMinutes = 30)
+        val due = UpcomingAlert.dueAt(start, 30)
+
+        assertEquals(
+            emptyList<Alert>(),
+            decider.decide(game(GameState.Scheduled, start = start), ledger(), preferences, due - 1.minutes),
+        )
+    }
+
+    @Test
+    fun aReminderAtOrAfterTheListedStartIsNotSent() {
+        val start = now + 2.hours
+        val preferences = TeamAlertPreferences(upcoming = true, upcomingLeadMinutes = 30)
+
+        assertEquals(
+            "at the listed start the start alert is the honest next message",
+            emptyList<Alert>(),
+            decider.decide(game(GameState.Scheduled, start = start), ledger(), preferences, start),
+        )
+        assertEquals(
+            emptyList<Alert>(),
+            decider.decide(game(GameState.Scheduled, start = start), ledger(), preferences, start + 1.minutes),
+        )
+    }
+
+    @Test
+    fun aReminderAlreadyClaimedIsNotSentAgain() {
+        val start = now + 2.hours
+        val preferences = TeamAlertPreferences(upcoming = true, upcomingLeadMinutes = 30)
+
+        assertEquals(
+            emptyList<Alert>(),
+            decider.decide(
+                game(GameState.Scheduled, start = start),
+                ledger(upcomingNotified = true),
+                preferences,
+                UpcomingAlert.dueAt(start, 30),
+            ),
+        )
+    }
+
+    @Test
+    fun aReminderNeedsItsOwnSwitch() {
+        val start = now + 2.hours
+
+        assertEquals(
+            emptyList<Alert>(),
+            decider.decide(
+                game(GameState.Scheduled, start = start),
+                ledger(),
+                TeamAlertPreferences(start = true),
+                UpcomingAlert.dueAt(start, 30),
+            ),
+        )
+    }
+
+    @Test
+    fun aReminderWithoutAStartTimeIsNotSent() {
+        assertEquals(
+            emptyList<Alert>(),
+            decider.decide(
+                game(GameState.Scheduled, start = null),
+                ledger(),
+                TeamAlertPreferences(upcoming = true),
+                now,
+            ),
         )
     }
 

@@ -9,6 +9,7 @@ import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.policy.NotificationDecider
+import net.montycasa.roux.domain.policy.UpcomingAlert
 import net.montycasa.roux.domain.repo.TeamAlertPreferences
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -273,6 +274,60 @@ class GameWatchPlanTest {
         assertEquals(
             listOf("401873107", "nfl:401873107"),
             wanted.map { it.gameId },
+        )
+    }
+
+    @Test
+    fun aReminderOnlyGameWakesAtItsReminderAndNotAtItsStart() {
+        val start = now + 2.hours
+        val reminder = { _: TeamKey -> TeamAlertPreferences(upcoming = true, upcomingLeadMinutes = 15) }
+        val due = UpcomingAlert.dueAt(start, 15)
+
+        assertEquals(
+            listOf(WatchedGame("2025020123", due - now, firesAt = due)),
+            GameWatchPlan.wanted(now, day(game(start = start)), reminder),
+        )
+    }
+
+    @Test
+    fun aReminderWhoseMomentHasPassedWakesNowRatherThanBeingDropped() {
+        // The lead is an hour and the game is half an hour away: the reminder is already due, and a plan that
+        // waited for the start would silently never send it.
+        val reminder = { _: TeamKey -> TeamAlertPreferences(upcoming = true, upcomingLeadMinutes = 60) }
+
+        assertEquals(
+            listOf(WatchedGame("2025020123", 0.minutes, firesAt = null)),
+            GameWatchPlan.wanted(now, day(game(start = now + 30.minutes)), reminder),
+        )
+    }
+
+    @Test
+    fun aReminderOnlyGameAtOrPastItsStartIsNotWatched() {
+        // Once the game has begun the reminder's window has closed and no other switch is on.
+        val reminder = { _: TeamKey -> TeamAlertPreferences(upcoming = true) }
+
+        assertEquals(
+            emptyList<WatchedGame>(),
+            GameWatchPlan.wanted(now, day(game(start = now)), reminder),
+        )
+        assertEquals(
+            emptyList<WatchedGame>(),
+            GameWatchPlan.wanted(now, day(game(start = now - 1.hours)), reminder),
+        )
+    }
+
+    @Test
+    fun aLiveReminderOnlyGameIsNotWatched() {
+        // The reminder was for before the game; polling a game in progress for it would be work with no message.
+        val reminder = { _: TeamKey -> TeamAlertPreferences(upcoming = true) }
+
+        assertEquals(
+            emptyList<WatchedGame>(),
+            GameWatchPlan.wanted(now, day(game(state = GameState.Live())), reminder),
+        )
+        assertEquals(
+            emptyList<WatchedGame>(),
+            GameWatchPlan.wanted(now, day(game(state = GameState.Pre)), reminder),
         )
     }
 

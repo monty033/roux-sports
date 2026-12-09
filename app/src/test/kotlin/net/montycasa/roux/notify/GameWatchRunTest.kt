@@ -571,6 +571,131 @@ class GameWatchRunTest {
         }
 
     @Test
+    fun aReminderIsPostedOnceAndClaimedForItsGameAcrossTwoPasses() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(
+                TeamKey(League.NHL, "TOR"),
+                TeamAlertPreferences(upcoming = true, upcomingLeadMinutes = 30),
+            )
+            val poster = RecordingPoster()
+            val scheduler = RecordingScheduler()
+            val start = now + 30.minutes
+            val upcoming = game(state = GameState.Scheduled, away = null, home = null).copy(startTimeUtc = start)
+            val pass = run(FakeScores { Loadable(day(upcoming), Freshness.Fresh, null) }, scheduler, poster, preferences)
+
+            val first = pass.run(gameId)
+            val second = pass.run(gameId)
+
+            assertEquals("the reminder is due at its lead", 1, first.posted)
+            assertEquals("and the claim keeps it from repeating", 0, second.posted)
+            assertEquals(
+                listOf<Alert>(Alert.Upcoming(GameId(League.NHL, gameId), startsAt = start)),
+                poster.posted.toList(),
+            )
+            assertTrue(preferences.getNotificationLedgerEntry(gameId)!!.upcomingNotified)
+            assertEquals("a reminder-only team has nothing to watch after it", emptyList<Pair<String, Duration>>(), scheduler.repeated)
+        }
+
+    @Test
+    fun nothingIsPostedBeforeTheRemindersDueTime() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(
+                TeamKey(League.NHL, "TOR"),
+                TeamAlertPreferences(upcoming = true, upcomingLeadMinutes = 30),
+            )
+            val poster = RecordingPoster()
+            val start = now + 31.minutes
+            val upcoming = game(state = GameState.Scheduled, away = null, home = null).copy(startTimeUtc = start)
+            val pass = run(FakeScores { Loadable(day(upcoming), Freshness.Fresh, null) }, RecordingScheduler(), poster, preferences)
+
+            assertEquals(0, pass.run(gameId).posted)
+            assertEquals(emptyList<Alert>(), poster.posted.toList())
+            assertNull("nothing is claimed before the reminder is due", preferences.getNotificationLedgerEntry(gameId))
+        }
+
+    @Test
+    fun nothingIsPostedAfterTheListedStart() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(
+                TeamKey(League.NHL, "TOR"),
+                TeamAlertPreferences(upcoming = true, upcomingLeadMinutes = 30),
+            )
+            val poster = RecordingPoster()
+            val started = game(state = GameState.Scheduled, away = null, home = null).copy(startTimeUtc = now - 1.minutes)
+            val pass = run(FakeScores { Loadable(day(started), Freshness.Fresh, null) }, RecordingScheduler(), poster, preferences)
+
+            assertEquals(0, pass.run(gameId).posted)
+            assertEquals(emptyList<Alert>(), poster.posted.toList())
+            assertNull(preferences.getNotificationLedgerEntry(gameId))
+        }
+
+    @Test
+    fun afterAReminderPassTheWatchAsksForTheStartNotTheIdleCadence() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(
+                TeamKey(League.NHL, "TOR"),
+                TeamAlertPreferences(start = true, upcoming = true, upcomingLeadMinutes = 30),
+            )
+            val poster = RecordingPoster()
+            val scheduler = RecordingScheduler()
+            val start = now + 30.minutes
+            val upcoming = game(state = GameState.Scheduled, away = null, home = null).copy(startTimeUtc = start)
+            val pass = run(FakeScores { Loadable(day(upcoming), Freshness.Fresh, null) }, scheduler, poster, preferences)
+
+            assertEquals(1, pass.run(gameId).posted)
+
+            val (repeatedId, delay) = scheduler.repeated.single()
+            assertEquals(gameId, repeatedId)
+            assertEquals("the next event is the listed start, so the wait is exactly that", 30.minutes, delay)
+        }
+
+    @Test
+    fun aReminderOnlyGameInProgressIsNotWatchedFurther() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(
+                TeamKey(League.NHL, "TOR"),
+                TeamAlertPreferences(upcoming = true),
+            )
+            val poster = RecordingPoster()
+            val scheduler = RecordingScheduler()
+            // The feed has moved on to Live; the reminder's window closed at the start and no other switch is on.
+            val pass = run(FakeScores { Loadable(day(game()), Freshness.Fresh, null) }, scheduler, poster, preferences)
+
+            assertEquals(0, pass.run(gameId).posted)
+            assertEquals("a reminder-only game is not polled through play", emptyList<Pair<String, Duration>>(), scheduler.repeated)
+        }
+
+    @Test
+    fun aBlockedReminderChannelDoesNotSpendTheReminder() =
+        runBlocking {
+            val preferences = preferences()
+            preferences.setTeamAlertPreferences(
+                TeamKey(League.NHL, "TOR"),
+                TeamAlertPreferences(upcoming = true, upcomingLeadMinutes = 30),
+            )
+            val start = now + 30.minutes
+            val upcoming = game(state = GameState.Scheduled, away = null, home = null).copy(startTimeUtc = start)
+            val scheduler = RecordingScheduler()
+            val blocked = RecordingPoster { alert -> alert !is Alert.Upcoming }
+            val first =
+                run(FakeScores { Loadable(day(upcoming), Freshness.Fresh, null) }, scheduler, blocked, preferences).run(gameId)
+
+            assertEquals(0, first.posted)
+            assertNull("a silenced channel does not spend the reminder", preferences.getNotificationLedgerEntry(gameId))
+
+            val allowed = RecordingPoster()
+            val after = run(FakeScores { Loadable(day(upcoming), Freshness.Fresh, null) }, scheduler, allowed, preferences).run(gameId)
+
+            assertEquals(1, after.posted)
+            assertEquals(listOf<Alert>(Alert.Upcoming(GameId(League.NHL, gameId), startsAt = start)), allowed.posted.toList())
+        }
+
+    @Test
     fun aGameStillPlayingAfterMidnightIsFoundInThePreviousDay() =
         runBlocking {
             val preferences = preferences()
@@ -893,6 +1018,10 @@ class GameWatchRunTest {
      * Football's warming window is ten minutes before the listed kickoff, hockey's nine: half a minute past hockey's
      * window, football is already warming at its one-minute cadence and hockey is still idling. A pass that read
      * hockey's numbers for a football game would idle here.
+     *
+     * The state is Unknown rather than Scheduled on purpose: a scheduled game before its start now waits for that
+     * start directly (see [afterAReminderPassTheWatchAsksForTheStartNotTheIdleCadence]), so the league's pre-start
+     * window is what governs an unrecognised status near kickoff.
      */
     @Test
     fun aFootballGameWarmsUpInsideFootballsWindowAndNotHockeys() =
@@ -912,7 +1041,7 @@ class GameWatchRunTest {
                 nflScores =
                     FakeScores {
                         Loadable(
-                            day(football(state = GameState.Scheduled, start = kickoffInNineAndAHalfMinutes)),
+                            day(football(state = GameState.Unknown("TBD"), start = kickoffInNineAndAHalfMinutes)),
                             Freshness.Fresh,
                             null,
                         )
@@ -921,7 +1050,7 @@ class GameWatchRunTest {
             run(
                 FakeScores {
                     Loadable(
-                        day(game(state = GameState.Scheduled).copy(startTimeUtc = kickoffInNineAndAHalfMinutes)),
+                        day(game(state = GameState.Unknown("TBD")).copy(startTimeUtc = kickoffInNineAndAHalfMinutes)),
                         Freshness.Fresh,
                         null,
                     )

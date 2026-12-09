@@ -28,6 +28,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.time.ZoneId
+import java.util.Locale
+import kotlin.time.Instant
 
 /**
  * Assertions are made against what the platform holds, not against the builder: a notification that was
@@ -79,6 +82,8 @@ class NotifierTest {
             awayScore = 2,
             homeScore = 1,
         )
+
+    private fun upcoming(startsAt: Instant = Instant.parse("2025-01-02T00:00:00Z")) = Alert.Upcoming(GameId(League.NHL, gameId), startsAt)
 
     @Test
     fun bothChannelsExistAfterSetup() {
@@ -262,6 +267,57 @@ class NotifierTest {
         assertEquals("Intermissions", channel.name)
         assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
         assertEquals("When a game you follow reaches an intermission.", channel.description)
+    }
+
+    @Test
+    fun theReminderChannelIsItsOwnPromise() {
+        val channel = manager.getNotificationChannel("game_reminders")
+
+        assertNotNull("a reminders channel, so reminders can be silenced on their own", channel)
+        assertEquals("game_reminders", Notifier.GAME_REMINDER_CHANNEL)
+        assertEquals("Game reminders", channel.name)
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, channel.importance)
+        assertEquals("When a game you follow is about to start.", channel.description)
+
+        manager.deleteNotificationChannel(Notifier.GAME_REMINDER_CHANNEL)
+        manager.createNotificationChannel(
+            NotificationChannel(Notifier.GAME_REMINDER_CHANNEL, "Game reminders", NotificationManager.IMPORTANCE_NONE),
+        )
+
+        assertEquals("silencing reminders says nothing about goals", false, notifier.canPost(upcoming()))
+        assertEquals(true, notifier.canPost(goal()))
+    }
+
+    @Test
+    fun aReminderSaysWhenTheGameStartsInTheNotifiersZone() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.US)
+            val eastern = Notifier(application, ZoneId.of("America/New_York"))
+
+            eastern.post(upcoming(startsAt = Instant.parse("2025-01-02T00:00:00Z")), game)
+
+            val notification = posted().single()
+            assertEquals("TOR at MTL", titleOf(notification))
+            assertEquals("Starts at 7:00 PM", notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+            assertEquals(Notifier.GAME_REMINDER_CHANNEL, notification.channelId)
+        } finally {
+            Locale.setDefault(previous)
+        }
+    }
+
+    @Test
+    fun theStartReplacesTheReminderRatherThanStackingBesideIt() {
+        val reminder = notifier.post(upcoming(), game) as NotificationOutcome.Posted
+        val start =
+            notifier.post(Alert.GameStart(GameId(League.NHL, gameId), goalBaseline = 0), game) as NotificationOutcome.Posted
+
+        assertEquals("the reminder and the start share one id for the game", reminder.id, start.id)
+        assertEquals("so the start takes the reminder's place", 1, posted().size)
+        val notification = posted().single()
+        assertEquals("TOR at MTL", titleOf(notification))
+        assertEquals("The game has started.", notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString())
+        assertEquals(Notifier.GAME_START_CHANNEL, notification.channelId)
     }
 
     @Test

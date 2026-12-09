@@ -114,6 +114,8 @@ it theoretically should have.
 - [ ] Decline the permission. The app still works and does not nag on every launch.
 - [ ] Opt in to game-start alerts for a favourite team. Start of a game produces exactly one
       notification.
+- [ ] Opt in to the pre-game reminder for a favourite team. It arrives before the listed start,
+      once, naming the game and its start time.
 - [ ] Opt in to goal alerts. A goal produces exactly one notification — not one per polling
       cycle, and not a duplicate after the app is reopened.
 - [ ] Record the observed latency between the goal and the notification.

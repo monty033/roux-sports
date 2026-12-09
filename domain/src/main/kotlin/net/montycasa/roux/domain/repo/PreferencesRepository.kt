@@ -26,6 +26,37 @@ data class TeamAlertPreferences(
 ) {
     /** Whether any switch is on: the one question that decides whether a team's games are followed at all. */
     val anyOn: Boolean get() = start || goals || intermission || final || upcoming
+
+    /** Every switch except the pre-game reminder: whether this team's game needs watching once it has begun. */
+    val hasInGameAlert: Boolean get() = start || goals || intermission || final
+
+    companion object {
+        /**
+         * What a game's two teams together asked for.
+         *
+         * A boolean is on when either team's is. The lead time cannot be merged that way: the reminder is one
+         * notification for the game, so it has to honour both teams' answers, and the earliest (largest) lead is
+         * the only one that does. A reminder that arrives later than one of the two answers would miss the promise
+         * one of them made. Teams with the reminder switched off have no lead to honour.
+         */
+        fun forGame(
+            home: TeamAlertPreferences,
+            away: TeamAlertPreferences,
+        ): TeamAlertPreferences {
+            val leads =
+                listOf(home, away)
+                    .filter { it.upcoming }
+                    .map { UpcomingLead.coerce(it.upcomingLeadMinutes) }
+            return TeamAlertPreferences(
+                start = home.start || away.start,
+                goals = home.goals || away.goals,
+                intermission = home.intermission || away.intermission,
+                final = home.final || away.final,
+                upcoming = home.upcoming || away.upcoming,
+                upcomingLeadMinutes = leads.maxOrNull() ?: UpcomingLead.DEFAULT,
+            )
+        }
+    }
 }
 
 /**
