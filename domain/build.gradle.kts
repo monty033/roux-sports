@@ -1,5 +1,6 @@
 import org.gradle.api.tasks.PathSensitivity
 import java.io.File
+import java.time.Duration
 
 plugins {
     alias(libs.plugins.kotlin.jvm)
@@ -65,6 +66,10 @@ tasks.check {
 }
 
 tasks.withType<Test>().configureEach {
+    // A hung test must fail its own task instead of holding the single CI runner until the runner's
+    // three-hour limit kills the job; the workflow's timeout-minutes never fired for a teardown hang.
+    // Fifteen minutes is more than three times the four-and-a-half-minute run on CI.
+    timeout.set(Duration.ofMinutes(15))
     systemProperty("roux.rootDir", rootDir.absolutePath)
     // NetworkHostAuditTest reads every module's src/main at runtime, which is invisible to this task's declared
     // inputs: without these, Gradle would report the test UP-TO-DATE and a new host could land with a green run.
