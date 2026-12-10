@@ -33,6 +33,38 @@ data class NflLeagueDto(
     val id: String? = null,
     val name: String? = null,
     val abbreviation: String? = null,
+    /** The season calendar: one group per season type, each carrying its weeks. Present on every scoreboard. */
+    val calendar: List<NflCalendarGroupDto>? = null,
+)
+
+/**
+ * One season type in the calendar ("Preseason", "Regular Season", "Postseason", "Off Season").
+ *
+ * [value] is the season type the scoreboard's `seasontype` parameter takes (`1`, `2`, `3`, `4`), written as a
+ * string. The Off Season group has no [entries]: it is a range with no weeks in it.
+ */
+@Serializable
+data class NflCalendarGroupDto(
+    val label: String? = null,
+    val value: String? = null,
+    val startDate: String? = null,
+    val endDate: String? = null,
+    val entries: List<NflCalendarEntryDto>? = null,
+)
+
+/**
+ * One week in a season type's calendar.
+ *
+ * [value] is the week number the scoreboard's `week` parameter takes, and it is **not** the number in [label]:
+ * "Preseason Week 1" carries `value "2"`, because the Hall of Fame Weekend before it is week 1. Reading the label
+ * would ask ESPN for the wrong week, so the value is the only field that names the week.
+ */
+@Serializable
+data class NflCalendarEntryDto(
+    val label: String? = null,
+    val value: String? = null,
+    val startDate: String? = null,
+    val endDate: String? = null,
 )
 
 /** One game on the scoreboard. */

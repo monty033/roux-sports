@@ -28,6 +28,32 @@ class EspnApi(
     }
 
     /**
+     * The NFL scoreboard for the current week, with no day asked for.
+     *
+     * This is the calendar carrier: every scoreboard payload repeats `leagues[0].calendar`, and this one is the
+     * current week's own games as well, so a caller that needs the calendar for the current week gets that week in
+     * the same request rather than paying for a second one to read the ranges from.
+     */
+    suspend fun currentScoreboard(): ApiResult = get("/apis/site/v2/sports/football/nfl/scoreboard")
+
+    /**
+     * The NFL scoreboard for one whole week of one season type.
+     *
+     * [seasonType] is 1 (preseason), 2 (regular season) or 3 (postseason) - the calendar group's `value`, so the
+     * off season (4) has no week scoreboard to ask for. [week] is the calendar entry's `value` inside that season
+     * type, not the number in its label: "Preseason Week 1" is week 2. Both are validated rather than interpolated
+     * blindly, so an out-of-range value builds no request.
+     */
+    suspend fun weekScoreboard(
+        seasonType: Int,
+        week: Int,
+    ): ApiResult {
+        require(seasonType in 1..3) { "ESPN season types are 1, 2 or 3, got $seasonType" }
+        require(week >= 1) { "ESPN weeks are positive, got $week" }
+        return get("/apis/site/v2/sports/football/nfl/scoreboard?seasontype=$seasonType&week=$week")
+    }
+
+    /**
      * The NFL standings: two conference tables, or - when [group] names one - that conference's four divisions.
      *
      * The group ids are not the conference numbering they resemble: the AFC answers **8** and the NFC **7**, while 9
