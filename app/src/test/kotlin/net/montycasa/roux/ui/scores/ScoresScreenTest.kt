@@ -143,6 +143,228 @@ class ScoresScreenTest {
         assertEquals(listOf(date), picked)
     }
 
+    /**
+     * Football pages are its game days: Thu to Sun to Mon directly, with no empty Friday or Saturday
+     * page between them, and the shelf arrow and the calendar dots read that same sparse index.
+     */
+    @Test
+    fun nflSwipesGoFromThursdayToSundayToMondayWithNoEmptyDayBetween() {
+        val thu = "2026-10-29"
+        val sun = "2026-11-01"
+        val mon = "2026-11-02"
+
+        fun nflGame(
+            gameDate: String,
+            id: String,
+        ): Game =
+            game.copy(
+                id = GameId(League.NFL, id),
+                date = gameDate,
+                home = TeamRef(TeamKey(League.NFL, "PHI"), name = "Philadelphia Eagles"),
+                away = TeamRef(TeamKey(League.NFL, "DAL"), name = "Dallas Cowboys"),
+            )
+        val thuGame = nflGame(thu, "nfl-thu")
+        val sunGame = nflGame(sun, "nfl-sun")
+        val monGame = nflGame(mon, "nfl-mon")
+        val byDate = mapOf(thu to listOf(thuGame), sun to listOf(sunGame), mon to listOf(monGame))
+        val picked = mutableListOf<String>()
+        val nflState =
+            ScoresUiState(
+                selectedDate = thu,
+                today = "2026-10-27",
+                freshness = Freshness.Fresh,
+                loadedDate = thu,
+                rows = listOf(thuGame),
+                dateIndex = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1)),
+                rowsByDate = byDate,
+                selectedLeagueId = "nfl",
+                favouritesOnly = false,
+            )
+        launchScreen(
+            nflState,
+            onSelectDate = { pickedDate ->
+                picked += pickedDate
+                suppliedState.value =
+                    suppliedState.value.copy(
+                        selectedDate = pickedDate,
+                        loadedDate = pickedDate,
+                        rows = byDate[pickedDate].orEmpty(),
+                    )
+            },
+        )
+        rule.onNodeWithTag("scores.game.${thuGame.id.value}").assertIsDisplayed()
+
+        // The shelf's next arrow steps to the next game day, not to Friday.
+        rule.onNodeWithTag("scores.next").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf(sun), picked)
+        rule.onNodeWithTag("scores.game.${sunGame.id.value}").assertIsDisplayed()
+
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        assertEquals(listOf(sun, mon), picked)
+        rule.onNodeWithTag("scores.game.${monGame.id.value}").assertIsDisplayed()
+        rule.onNodeWithText("No games on Fri, Oct 30").assertDoesNotExist()
+        rule.onNodeWithText("No games on Sat, Oct 31").assertDoesNotExist()
+
+        // Past Monday there is no page: Friday and Saturday were never pages to land on.
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        assertEquals(listOf(sun, mon), picked)
+
+        rule.onNodeWithTag("scores.dateLabel").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("calendar.dot.$mon", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("calendar.dot.2026-10-30", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    /**
+     * When the index grows at the near end - the week before Thursday arriving while Thursday is on
+     * screen - the new days become pages without the visible page changing its date.
+     */
+    @Test
+    fun prependingGameDaysKeepsTheVisiblePageOnItsDate() {
+        val prevThu = "2026-10-22"
+        val prevSun = "2026-10-25"
+        val prevMon = "2026-10-26"
+        val thu = "2026-10-29"
+        val sun = "2026-11-01"
+        val mon = "2026-11-02"
+
+        fun nflGame(
+            gameDate: String,
+            id: String,
+        ): Game =
+            game.copy(
+                id = GameId(League.NFL, id),
+                date = gameDate,
+                home = TeamRef(TeamKey(League.NFL, "PHI"), name = "Philadelphia Eagles"),
+                away = TeamRef(TeamKey(League.NFL, "DAL"), name = "Dallas Cowboys"),
+            )
+        val prevMonGame = nflGame(prevMon, "nfl-prev-mon")
+        val thuGame = nflGame(thu, "nfl-thu")
+        val byDate =
+            mapOf(
+                prevThu to listOf(nflGame(prevThu, "nfl-prev-thu")),
+                prevSun to listOf(nflGame(prevSun, "nfl-prev-sun")),
+                prevMon to listOf(prevMonGame),
+                thu to listOf(thuGame),
+                sun to listOf(nflGame(sun, "nfl-sun")),
+                mon to listOf(nflGame(mon, "nfl-mon")),
+            )
+        val picked = mutableListOf<String>()
+        val nflState =
+            ScoresUiState(
+                selectedDate = thu,
+                today = "2026-10-27",
+                freshness = Freshness.Fresh,
+                loadedDate = thu,
+                rows = listOf(thuGame),
+                dateIndex = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1)),
+                rowsByDate = byDate,
+                selectedLeagueId = "nfl",
+                favouritesOnly = false,
+            )
+        launchScreen(
+            nflState,
+            onSelectDate = { pickedDate ->
+                picked += pickedDate
+                suppliedState.value =
+                    suppliedState.value.copy(
+                        selectedDate = pickedDate,
+                        loadedDate = pickedDate,
+                        rows = byDate[pickedDate].orEmpty(),
+                    )
+            },
+        )
+        rule.onNodeWithTag("scores.game.${thuGame.id.value}").assertIsDisplayed()
+
+        // The week before arrives at the front of the index while Thursday is on screen.
+        rule.runOnIdle {
+            suppliedState.value =
+                suppliedState.value.copy(
+                    dateIndex =
+                        listOf(
+                            DateIndexEntry(prevThu, 1),
+                            DateIndexEntry(prevSun, 16),
+                            DateIndexEntry(prevMon, 1),
+                        ) + suppliedState.value.dateIndex,
+                )
+        }
+        rule.waitForIdle()
+
+        // No pick was made for us, and Thursday is still the page on screen.
+        assertEquals(emptyList<String>(), picked)
+        rule.onNodeWithTag("scores.game.${thuGame.id.value}").assertIsDisplayed()
+
+        rule.onRoot().performTouchInput { swipeRight() }
+        rule.waitForIdle()
+        assertEquals(listOf(prevMon), picked)
+        rule.onNodeWithTag("scores.game.${prevMonGame.id.value}").assertIsDisplayed()
+    }
+
+    /**
+     * The pages belong to the league: switching the routed league rebuilds them, so Thursday's next
+     * page is football's Sunday and never hockey's Friday, even when both leagues hold Thursday.
+     */
+    @Test
+    fun switchingLeagueRebuildsThePagerPagesForTheNewLeague() {
+        val thu = "2026-10-29"
+        val fri = "2026-10-30"
+        val sun = "2026-11-01"
+        val mon = "2026-11-02"
+        val nhlThu =
+            game.copy(
+                id = GameId(League.NHL, "nhl-thu"),
+                date = thu,
+            )
+        val nflThu =
+            game.copy(
+                id = GameId(League.NFL, "nfl-thu"),
+                date = thu,
+                home = TeamRef(TeamKey(League.NFL, "PHI"), name = "Philadelphia Eagles"),
+                away = TeamRef(TeamKey(League.NFL, "DAL"), name = "Dallas Cowboys"),
+            )
+        val picked = mutableListOf<String>()
+        launchScreen(
+            ScoresUiState(
+                selectedDate = thu,
+                today = thu,
+                freshness = Freshness.Fresh,
+                loadedDate = thu,
+                rows = listOf(nhlThu),
+                dateIndex =
+                    listOf("2026-10-28", thu, fri, "2026-10-31").map { DateIndexEntry(it, 1) },
+                rowsByDate = mapOf(thu to listOf(nhlThu)),
+                favouritesOnly = false,
+            ),
+            onSelectDate = { picked += it },
+        )
+        rule.onNodeWithTag("scores.game.${nhlThu.id.value}").assertIsDisplayed()
+
+        rule.runOnIdle {
+            suppliedState.value =
+                ScoresUiState(
+                    selectedDate = thu,
+                    today = thu,
+                    freshness = Freshness.Fresh,
+                    loadedDate = thu,
+                    rows = listOf(nflThu),
+                    dateIndex = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1)),
+                    rowsByDate = mapOf(thu to listOf(nflThu)),
+                    selectedLeagueId = "nfl",
+                    favouritesOnly = false,
+                )
+        }
+        rule.waitForIdle()
+        rule.onNodeWithTag("scores.game.${nflThu.id.value}").assertIsDisplayed()
+        rule.onNodeWithTag("scores.game.${nhlThu.id.value}").assertDoesNotExist()
+
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+        assertEquals(listOf(sun), picked)
+    }
+
     @Test
     fun aDayBeingReloadedKeepsTheRowsItAlreadyHad() {
         // The state can name the day while its rows are still empty - that is what a reload looks like. A page that

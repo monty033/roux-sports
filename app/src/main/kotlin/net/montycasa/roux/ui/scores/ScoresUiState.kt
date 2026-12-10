@@ -42,12 +42,18 @@ data class ScoresUiState(
     /** Can accompany rows: a failed refresh does not replace cached content with an error screen. */
     val error: LoadError? = null,
     val freshness: Freshness = Freshness.Missing,
-    /** Unfiltered navigation metadata from the last load of the selected date. */
+    /**
+     * Unfiltered navigation metadata from the last load of the selected date.
+     *
+     * For NFL this is the sparse week index held by the view model instead: an NFL day load reports none,
+     * and its empty index must not overwrite the game days the pager swipes between.
+     */
     val dateIndex: List<DateIndexEntry> = emptyList(),
     /** Counted before the favourites filter, from the loaded day without another request. */
     val liveCount: Int = 0,
     val favouriteCount: Int = 0,
     val leagueOrder: List<String> = LeagueOrder.canonical,
+    /** The routed league this state was loaded for; the screen keys its pages and pager on it. */
     val selectedLeagueId: String = "nhl",
     /** Feed day in the league zone; null until a day has actually loaded. */
     val loadedDate: String? = null,

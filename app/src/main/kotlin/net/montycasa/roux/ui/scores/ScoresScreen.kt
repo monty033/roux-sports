@@ -28,6 +28,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +47,7 @@ import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.policy.DateStrip
+import net.montycasa.roux.domain.policy.DateStripItem
 import net.montycasa.roux.domain.policy.FavoritesHint
 import net.montycasa.roux.ui.common.RetryButton
 import net.montycasa.roux.ui.common.StaleBanner
@@ -101,18 +103,45 @@ fun ScoresScreen(
             !atOpeningNight &&
             state.favoritesHint != FavoritesHint.NoFavouriteGames
     val emptyDate = !missing && state.rows.isEmpty() && state.favoritesHint != FavoritesHint.NoFavouriteGames
+    // Football swipes between its own game days: the index it is handed is already sparse, and every
+    // control on this screen reads that same index. Hockey keeps its dense window exactly as it was.
+    val football = state.selectedLeagueId == League.NFL.id
     val nextDate =
         if (emptyDate && !emptyDark && offSeason == null) {
-            DateStrip.nextGameDate(state.dateIndex, state.selectedDate)
+            if (football) {
+                // A sparse index holds the selected game day itself, so the next games are the first
+                // game day strictly after it; hockey keeps nextGameDate's at-or-after rule.
+                state.dateIndex
+                    .filter { it.numberOfGames > 0 && it.date > state.selectedDate }
+                    .minOfOrNull { it.date }
+            } else {
+                DateStrip.nextGameDate(state.dateIndex, state.selectedDate)
+            }
         } else {
             null
         }
     val offSeasonNextLabel = offSeason?.nextGameDate?.let { LocalDate.parse(it).format(formatter) }
     // The plan's window is a week either way; the strip scrolls, so a partially visible chip is the
-    // affordance, not a defect to be designed away.
+    // affordance, not a defect to be designed away. For football the shelf holds the game days
+    // themselves, so its arrows step game day to game day instead of landing on empty days; a day the
+    // viewer picked off the calendar is held in the list so the arrows stay positioned on it.
     val dates =
-        remember(state.dateIndex, state.selectedDate) {
-            DateStrip.items(state.dateIndex, state.selectedDate)
+        remember(state.selectedLeagueId, state.dateIndex, state.selectedDate) {
+            if (football) {
+                val gameDays =
+                    state.dateIndex
+                        .filter { it.numberOfGames > 0 }
+                        .distinctBy { it.date }
+                        .sortedBy { it.date }
+                        .map { DateStripItem(it.date, it.numberOfGames) }
+                if (gameDays.any { it.date == state.selectedDate } || gameDays.isEmpty()) {
+                    gameDays.ifEmpty { DateStrip.items(state.dateIndex, state.selectedDate) }
+                } else {
+                    (gameDays + DateStripItem(state.selectedDate, 0)).sortedBy { it.date }
+                }
+            } else {
+                DateStrip.items(state.dateIndex, state.selectedDate)
+            }
         }
 
     var calendarOpen by rememberSaveable { mutableStateOf(false) }
@@ -121,7 +150,16 @@ fun ScoresScreen(
             if (showHeader) ScoresHeader(state.liveCount, Modifier.fillMaxWidth())
             // Left and right step through the loaded dates, which is the axis this screen already has. The chip row
             // and the list keep their own gestures: children claim their drags before this sees them.
-            val dateOrder = state.dateIndex.map { it.date }.distinct()
+            val dateOrder =
+                if (football) {
+                    state.dateIndex
+                        .filter { it.numberOfGames > 0 }
+                        .map { it.date }
+                        .distinct()
+                        .sorted()
+                } else {
+                    state.dateIndex.map { it.date }.distinct()
+                }
             // One page per day, so a drag tracks the finger and the day being moved towards is already on screen.
             // A state with no index yet still needs a page: with none, the pager shows nothing and the list - including
             // its error and empty states - disappears with it.
@@ -130,8 +168,13 @@ fun ScoresScreen(
             // addresses its pages by position, so a rebuilt list re-points every page after the first difference: the
             // page under the finger then holds a different date, and the list shows one day's games beneath another
             // day's date until the pager is re-scrolled. Days the index adds at the far end are appended, which leaves
-            // every existing page where it is.
-            val pages = remember { mutableStateListOf<String>() }
+            // every existing page where it is; days it adds at the near end are prepended, and the sync effect below
+            // re-points the pager at the visible date's new index, so the page under the finger does not change date.
+            //
+            // The pages belong to one league: keying them on the routed league rebuilds them when the league
+            // switches, so a football page list can never keep showing hockey's days (or the reverse) under the
+            // new league's selection.
+            val pages = remember(state.selectedLeagueId) { mutableStateListOf<String>() }
             LaunchedEffect(state.selectedDate, dateOrder) {
                 val selected = state.selectedDate
                 when {
@@ -145,25 +188,39 @@ fun ScoresScreen(
                         pages.addAll(dateOrder.ifEmpty { listOf(selected) })
                     }
 
-                    // New days only ever arrive at the far end of the window.
+                    // New days arrive at either end of the window: appended days leave every page where it
+                    // is, prepended days shift each page by their count and the pager is re-pointed below.
                     else -> {
-                        dateOrder.filter { it > pages.last() }.forEach { pages.add(it) }
+                        val front = dateOrder.filter { it < pages.first() && it !in pages }.sorted()
+                        if (front.isNotEmpty()) pages.addAll(0, front)
+                        dateOrder.filter { it > pages.last() && it !in pages }.forEach { pages.add(it) }
                     }
                 }
                 if (selected !in pages) pages.add(selected)
             }
-            val dayPager = rememberPagerState(initialPage = pages.indexOf(state.selectedDate).coerceAtLeast(0)) { pages.size }
+            val dayPager =
+                key(state.selectedLeagueId) {
+                    rememberPagerState(initialPage = pages.indexOf(state.selectedDate).coerceAtLeast(0)) { pages.size }
+                }
             // Chips move the pager; a drag moves the selection. The remembered page is what keeps those two apart: only a
             // settle at a page we did not scroll to ourselves is a user gesture, and only that may change the day. Without
             // it the pager reports its opening page as if the viewer had chosen it, and overrides a selection it was
             // never told about.
             // A plain holder, not snapshot state: these effects only read it, and making it observable would recompose
             // the whole screen every time the pager settles.
-            val syncedPage = remember { intArrayOf(-1) }
+            val syncedPage = remember(state.selectedLeagueId) { intArrayOf(-1) }
             LaunchedEffect(state.selectedDate, pages.size) {
                 val target = pages.indexOf(state.selectedDate)
-                if (target >= 0 && dayPager.currentPage != target) dayPager.scrollToPage(target)
-                syncedPage[0] = dayPager.currentPage
+                if (target >= 0) {
+                    // Record the destination before scrolling: this effect is what moves the pager to the
+                    // selected day - a chip, a calendar pick, or a prepend that shifted every page - and a
+                    // settle there is ours, never a gesture, so it must not call onSelectDate. Recording it
+                    // after the scroll would let the settle effect read the move as the viewer's.
+                    syncedPage[0] = target
+                    if (dayPager.currentPage != target) dayPager.scrollToPage(target)
+                } else {
+                    syncedPage[0] = dayPager.currentPage
+                }
             }
             LaunchedEffect(dayPager.settledPage) {
                 if (dayPager.settledPage != syncedPage[0]) {
@@ -172,9 +229,8 @@ fun ScoresScreen(
                 }
             }
             val stepDate: (Int) -> Unit = { by ->
-                val dates = state.dateIndex.map { it.date }.distinct()
-                val at = dates.indexOf(state.selectedDate)
-                if (at >= 0) dates.getOrNull(at + by)?.let(onSelectDate)
+                val at = dateOrder.indexOf(state.selectedDate)
+                if (at >= 0) dateOrder.getOrNull(at + by)?.let(onSelectDate)
             }
             Column(
                 Modifier.weight(1f),
