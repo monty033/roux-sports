@@ -35,6 +35,7 @@ import kotlinx.datetime.toLocalDateTime
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.Loadable
+import net.montycasa.roux.domain.model.DateIndexEntry
 import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.model.ScoreDay
@@ -86,6 +87,19 @@ class ScoresViewModel(
 
     // A date the viewer chose, including one chosen before the first load lands; it is never overridden.
     private var userPickedDate = false
+
+    // NFL's sparse game-day index, kept apart from any day load: an NFL day reports no index of its own, and
+    // the poll must never ask for this one. It is loaded when NFL is first shown, extended a week at a time
+    // when the selection reaches either edge, and force-refreshed only by a pull.
+    private val nflGameDays = MutableStateFlow<List<DateIndexEntry>>(emptyList())
+    private var nflIndexLoaded = false
+    private var nflAnchorPending = true
+    private var nflForceRefreshSeen = 0L
+    private val nflExtensionSidesRequested = mutableSetOf<String>()
+
+    // The league the running poll last served, so a switch can be told from an ordinary restart: a switch is
+    // the one moment a picked date may be replaced, because it was picked under the other league.
+    private var lastPollLeague: League? = null
 
     // The trigger carries whether this upstream start was the user asking. A pull must reach the network even when
     // the cache is fresh, which is exactly what loadDay refuses to do; everything else keeps the cache-aware load.
@@ -161,7 +175,8 @@ class ScoresViewModel(
             }.flatMapLatest { request -> pollDay(request) },
             settings(),
             offSeason,
-        ) { load, settings, seasons ->
+            nflGameDays,
+        ) { load, settings, seasons, nflDays ->
             val day = load.value.data
             val season = seasons[load.league]
             // Re-evaluate the selected day's own window. The off-season copy is kept only while the
@@ -210,7 +225,10 @@ class ScoresViewModel(
                 isRefreshing = load.refreshing,
                 error = load.value.error,
                 freshness = load.value.freshness,
-                dateIndex = day?.dateIndex.orEmpty(),
+                // NFL's day load reports no index and must not overwrite the week index held here; hockey's
+                // feed reports its own dense index on every day, which stays exactly as it was.
+                dateIndex = if (load.league == League.NFL) nflDays else day?.dateIndex.orEmpty(),
+                selectedLeagueId = load.league.id,
                 week = day?.week,
                 offSeason = viewedSeason,
             )
@@ -533,10 +551,129 @@ class ScoresViewModel(
             League.NFL -> nflScores
         }
 
+    /**
+     * Brings the NFL game-day index up to date for a poll about to start, and reports whether the selection
+     * moved - in which case this poll ends and the new day's load begins, exactly as the off-season default
+     * ends it.
+     *
+     * Called once, before the poll loop, and never from inside it: a poll tick costs its one dated request
+     * and must never call [ScoresRepository.gameDaysAroundWeekOf]. The index is loaded for the week of today
+     * plus/minus one week when NFL is shown, extended by one week on a side when the selection reaches that
+     * side's edge page, and force-refreshed by a pull - a pull is told apart by its trigger count, so the
+     * date changes that follow a pull do not ask again.
+     *
+     * The anchor a switch or a first landing asks for is applied only here, and only while no date has been
+     * picked since the switch (or since launch): a pick made while the index was still on its way is never
+     * overridden when the index arrives.
+     */
+    private suspend fun prepareNflIndex(request: Request): Boolean {
+        val repository = repositoryFor(League.NFL)
+        if (request.trigger.force && request.trigger.count != nflForceRefreshSeen) {
+            nflForceRefreshSeen = request.trigger.count
+            val refreshed =
+                repository.gameDaysAroundWeekOf(
+                    request.today,
+                    weeksBefore = 1,
+                    weeksAfter = 1,
+                    forceRefresh = true,
+                )
+            nflGameDays.value = mergeNflGameDays(nflGameDays.value, refreshed)
+            nflIndexLoaded = true
+            nflExtensionSidesRequested.clear()
+            nflAnchorPending = false
+        } else if (!nflIndexLoaded) {
+            val loaded =
+                repository.gameDaysAroundWeekOf(
+                    request.today,
+                    weeksBefore = 1,
+                    weeksAfter = 1,
+                    forceRefresh = false,
+                )
+            nflGameDays.value = mergeNflGameDays(nflGameDays.value, loaded)
+            nflIndexLoaded = true
+            nflExtensionSidesRequested.clear()
+            if (nflAnchorPending) {
+                nflAnchorPending = false
+                if (!userPickedDate) {
+                    val target = DateStrip.defaultSelection(nflGameDays.value, request.today)
+                    if (target != selectedDate.value) {
+                        selectedDate.value = target
+                        return true
+                    }
+                }
+            }
+        }
+
+        val index = nflGameDays.value
+        if (index.isEmpty()) return false
+        val selected = request.date
+        if (selected == index.first().date) {
+            val side = "before:${index.first().date}"
+            if (side !in nflExtensionSidesRequested) {
+                val more =
+                    repository.gameDaysAroundWeekOf(
+                        index.first().date,
+                        weeksBefore = 1,
+                        weeksAfter = 0,
+                        forceRefresh = false,
+                    )
+                nflExtensionSidesRequested += side
+                nflGameDays.value = mergeNflGameDays(nflGameDays.value, more)
+            }
+        }
+        val grown = nflGameDays.value
+        if (grown.isNotEmpty() && selected == grown.last().date) {
+            val side = "after:${grown.last().date}"
+            if (side !in nflExtensionSidesRequested) {
+                val more =
+                    repository.gameDaysAroundWeekOf(
+                        grown.last().date,
+                        weeksBefore = 0,
+                        weeksAfter = 1,
+                        forceRefresh = false,
+                    )
+                nflExtensionSidesRequested += side
+                nflGameDays.value = mergeNflGameDays(nflGameDays.value, more)
+            }
+        }
+        return false
+    }
+
+    /** Sparse game days only, newest answer winning a repeated date, in date order. */
+    private fun mergeNflGameDays(
+        current: List<DateIndexEntry>,
+        added: List<DateIndexEntry>,
+    ): List<DateIndexEntry> =
+        (current + added)
+            .filter { it.numberOfGames > 0 }
+            .associateBy { it.date }
+            .values
+            .sortedBy { it.date }
+
     private fun pollDay(request: Request): Flow<DayLoad> =
         flow {
             // The request carries the league, and a change of league restarts this flow, so one repository serves it all.
             val repository = repositoryFor(request.league)
+            // A league switch rebuilds the selection for the new league: the date picked under the other
+            // league is released, the new league starts from today, and its own startup default - the NFL
+            // index anchor below, or hockey's off-season landing in the load that follows - chooses again.
+            // The very first poll is no switch: a date picked before it lands still stands.
+            val switchedLeague = lastPollLeague != null && lastPollLeague != request.league
+            lastPollLeague = request.league
+            if (switchedLeague) {
+                userPickedDate = false
+                resolvedLeagues.remove(request.league)
+                if (request.league == League.NFL) {
+                    nflAnchorPending = true
+                    nflIndexLoaded = false
+                    nflExtensionSidesRequested.clear()
+                }
+                if (selectedDate.value != request.today) {
+                    selectedDate.value = request.today
+                    return@flow
+                }
+            }
+            if (request.league == League.NFL && prepareNflIndex(request)) return@flow
             var value: Loadable<ScoreDay> =
                 retained?.takeIf { it.date == request.date && it.league == request.league }?.value
                     ?: Loadable(null, Freshness.Missing, null)
