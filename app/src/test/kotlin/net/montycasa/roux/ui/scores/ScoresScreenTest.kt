@@ -558,6 +558,71 @@ class ScoresScreenTest {
         assertEquals(emptyList<String>(), picked)
     }
 
+    /**
+     * Hockey's pager is append-only. Its dense index re-centers on the selected day on every load, so
+     * loading the first page delivers three earlier days; those must not become pages in front, or
+     * hockey could swipe backward past the window it was built with forever. Football prepends; hockey
+     * does not.
+     */
+    @Test
+    fun hockeyDoesNotGrowItsPagesAtTheFrontWhenEarlierDaysArrive() {
+        val days = listOf("2026-10-23", "2026-10-24", "2026-10-25", "2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29")
+        val first = "2026-10-26"
+        val second = "2026-10-27"
+
+        fun nhlGame(
+            gameDate: String,
+            id: String,
+        ): Game = game.copy(id = GameId(League.NHL, id), date = gameDate)
+        val byDate = days.associateWith { listOf(nhlGame(it, "hockey-$it")) }
+        val firstGame = byDate.getValue(first).single()
+        val secondGame = byDate.getValue(second).single()
+        val picked = mutableListOf<String>()
+        launchScreen(
+            ScoresUiState(
+                selectedDate = second,
+                today = second,
+                freshness = Freshness.Fresh,
+                loadedDate = second,
+                rows = listOf(secondGame),
+                dateIndex = listOf("2026-10-26", second, "2026-10-28").map { DateIndexEntry(it, 1) },
+                rowsByDate = byDate,
+                favouritesOnly = false,
+            ),
+            onSelectDate = { pickedDate ->
+                picked += pickedDate
+                suppliedState.value =
+                    suppliedState.value.copy(
+                        selectedDate = pickedDate,
+                        loadedDate = pickedDate,
+                        rows = byDate[pickedDate].orEmpty(),
+                    )
+            },
+        )
+        rule.onNodeWithTag("scores.game.${secondGame.id.value}").assertIsDisplayed()
+
+        // Back to the first page the pager was built with.
+        rule.onRoot().performTouchInput { swipeRight() }
+        rule.waitForIdle()
+        assertEquals(listOf(first), picked)
+        rule.onNodeWithTag("scores.game.${firstGame.id.value}").assertIsDisplayed()
+
+        // That day's load re-centers hockey's dense index: three earlier days arrive in front of it.
+        rule.runOnIdle {
+            suppliedState.value =
+                suppliedState.value.copy(dateIndex = days.map { DateIndexEntry(it, 1) })
+        }
+        rule.waitForIdle()
+        assertEquals(listOf(first), picked)
+        rule.onNodeWithTag("scores.game.${firstGame.id.value}").assertIsDisplayed()
+
+        // The front did not grow: another backward swipe has nowhere to go.
+        rule.onRoot().performTouchInput { swipeRight() }
+        rule.waitForIdle()
+        assertEquals(listOf(first), picked)
+        rule.onNodeWithTag("scores.game.${firstGame.id.value}").assertIsDisplayed()
+    }
+
     @Test
     fun emptyDateShowsTheExactDayAndNextGamesButtonNavigatesToTheIndexedDate() {
         val selected = mutableListOf<String>()

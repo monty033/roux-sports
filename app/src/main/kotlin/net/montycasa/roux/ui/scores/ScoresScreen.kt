@@ -168,8 +168,10 @@ fun ScoresScreen(
             // addresses its pages by position, so a rebuilt list re-points every page after the first difference: the
             // page under the finger then holds a different date, and the list shows one day's games beneath another
             // day's date until the pager is re-scrolled. Days the index adds at the far end are appended, which leaves
-            // every existing page where it is; days it adds at the near end are prepended, and the sync effect below
-            // re-points the pager at the visible date's new index, so the page under the finger does not change date.
+            // every existing page where it is. Football alone also prepends days added at the near end, and the sync
+            // effect below re-points its pager at the visible date's new index, so the page under the finger does not
+            // change date; hockey never grows at the front, because its dense index re-centers on every load and
+            // prepending would let it swipe backward past the window it was built with.
             //
             // The pages belong to one league: keying them on the routed league rebuilds them when the league
             // switches, so a football page list can never keep showing hockey's days (or the reverse) under the
@@ -188,12 +190,18 @@ fun ScoresScreen(
                         pages.addAll(dateOrder.ifEmpty { listOf(selected) })
                     }
 
-                    // New days arrive at either end of the window: appended days leave every page where it
-                    // is, prepended days shift each page by their count and the pager is re-pointed below.
+                    // Football's sparse index only grows by whole weeks at either end: appended days leave
+                    // every page where it is, prepended days shift each page by their count and the pager is
+                    // re-pointed below. Hockey's dense index re-centers on the selected day on every load, so
+                    // it grows only at the far end, exactly as it always has.
                     else -> {
-                        val front = dateOrder.filter { it < pages.first() && it !in pages }.sorted()
-                        if (front.isNotEmpty()) pages.addAll(0, front)
-                        dateOrder.filter { it > pages.last() && it !in pages }.forEach { pages.add(it) }
+                        if (football) {
+                            val front = dateOrder.filter { it < pages.first() && it !in pages }.sorted()
+                            if (front.isNotEmpty()) pages.addAll(0, front)
+                            dateOrder.filter { it > pages.last() && it !in pages }.forEach { pages.add(it) }
+                        } else {
+                            dateOrder.filter { it > pages.last() }.forEach { pages.add(it) }
+                        }
                     }
                 }
                 if (selected !in pages) pages.add(selected)
@@ -211,14 +219,19 @@ fun ScoresScreen(
             val syncedPage = remember(state.selectedLeagueId) { intArrayOf(-1) }
             LaunchedEffect(state.selectedDate, pages.size) {
                 val target = pages.indexOf(state.selectedDate)
-                if (target >= 0) {
-                    // Record the destination before scrolling: this effect is what moves the pager to the
-                    // selected day - a chip, a calendar pick, or a prepend that shifted every page - and a
-                    // settle there is ours, never a gesture, so it must not call onSelectDate. Recording it
-                    // after the scroll would let the settle effect read the move as the viewer's.
-                    syncedPage[0] = target
-                    if (dayPager.currentPage != target) dayPager.scrollToPage(target)
+                if (football) {
+                    if (target >= 0) {
+                        // Record the destination before scrolling: this effect is what moves the pager to the
+                        // selected day - a chip, a calendar pick, or a prepend that shifted every page - and a
+                        // settle there is ours, never a gesture, so it must not call onSelectDate. Recording it
+                        // after the scroll would let the settle effect read the move as the viewer's.
+                        syncedPage[0] = target
+                        if (dayPager.currentPage != target) dayPager.scrollToPage(target)
+                    } else {
+                        syncedPage[0] = dayPager.currentPage
+                    }
                 } else {
+                    if (target >= 0 && dayPager.currentPage != target) dayPager.scrollToPage(target)
                     syncedPage[0] = dayPager.currentPage
                 }
             }
