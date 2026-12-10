@@ -450,6 +450,41 @@ the week it is named for, for its game days, and for its state mix:
 Week 11 is a partial slate because the Thursday game is the only one already finished. Every logo is served from
 `a.espncdn.com`, the one ESPN host the app is authorized to reach.
 
+The Game dates column above is each event's UTC date part. A game's own day is its kickoff in `America/New_York`,
+which is one day earlier for the Sunday-night and Monday-night games: week 11's ET game days are Nov 19, 22 and 23,
+not Nov 20, 22, 23 and 24. The week index reports ET days (see the preseason and postseason captures below).
+
+### Preseason and postseason week scoreboards (captured 2026-12-09)
+
+Fetched read-only with a `python3 -I` client (curl is not installed on the capture host), filed beside the regular
+season week captures in `fx-nfl/2026-11-18/`. `scripts/capture-fixtures.sh nfl-week` recaptures both. Both requests
+answer 200 and carry the same top-level shape as a regular-season week scoreboard (`events`, `leagues` with the same
+26-entry calendar, `provider`, `season`, `week`), and every image `href` is again on `a.espncdn.com`. The calendar in
+both payloads is byte-identical to the week-11 fixture's calendar.
+
+| request | file | events | ET game days | states | competitors |
+|---|---|---|---|---|---|
+| `scoreboard?seasontype=1&week=2` | `nfl-scoreboard-preseason-week-2.json` (145,169 bytes) | 16 | 3 (Aug 13: 6, Aug 14: 3, Aug 15: 7) | 16 final | 32 clubs, all named |
+| `scoreboard?seasontype=3&week=1` | `nfl-scoreboard-postseason-week-1.json` (16,740 bytes) | 6 | 3 (Jan 16: 2, Jan 17: 3, Jan 18: 1) | 6 scheduled | `TBD` at `TBD` |
+
+Differences from the regular-season shape, and they are all in the events:
+
+- **Preseason** (`season.type` 1, slug `preseason`, `week.number` 2): the file is week **2** of the preseason season
+  type, which the calendar labels "Preseason Week 1" - the request above asks for `week=2` because the ESPN week
+  number is the calendar entry's `value`, not the number in its label. Sixteen finals, broadcasts and linescores as
+  usual. Three Thursday-night games stamped `00:00Z` on Aug 14 are Aug 13 in ET (20:00 the previous evening), which
+  is why the ET count for Aug 13 is 6 rather than the 3 their UTC date part suggests.
+- **Postseason** (`season.type` 3, slug `post-season`, `week.number` 1): the Wild Card round, six scheduled
+  placeholders. Both competitors are `TBD` (team ids `-1` and `-2`, `isActive` false), there are no broadcasts and
+  no linescores, and every kickoff is a placeholder `05:00Z` - midnight ET - on Jan 16, 17 or 18, 2027. The payload
+  is a tenth of the size of a played week's (16,740 bytes) because the placeholders carry no team blocks. The dates
+  are still real calendar days: a Wild Card Saturday, three Sunday games and the Monday game, so an ET index built
+  from them is sparse in the same way a played week's is. A postseason week that returns before its clubs are known
+  still counts its games - a week index must not drop a day because its teams are `TBD`.
+
+Neither season type changes the scoreboard contract a parser sees: same event fields, same calendar, same week and
+season blocks. The only new facts a week index needs are the ET conversion above and the calendar `value` rule.
+
 ## Broadcast shape (Stage 3.2a)
 
 The census recorded that `broadcasts` exists on a competition but not what an entry holds. Reading the corpus

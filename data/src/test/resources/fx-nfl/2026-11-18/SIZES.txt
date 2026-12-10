@@ -31,3 +31,5 @@ nfl-summary-live.json transfer_bytes=38699 stored_bytes=388843 url=https://site.
 nfl-scoreboard-week-11.json transfer_bytes=20369 stored_bytes=236330 url=https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=2&week=11
 nfl-scoreboard-week-12.json transfer_bytes=22864 stored_bytes=287000 url=https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=2&week=12
 nfl-scoreboard-week-1.json transfer_bytes=14268 stored_bytes=141313 url=https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=2&week=1
+nfl-scoreboard-preseason-week-2.json transfer_bytes=145169 stored_bytes=145169 url=https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=1&week=2
+nfl-scoreboard-postseason-week-1.json transfer_bytes=16740 stored_bytes=16740 url=https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=3&week=1

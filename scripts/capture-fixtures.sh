@@ -20,6 +20,8 @@
 #               athlete per position group. Runs any time.
 #   nfl-week    the week scoreboards for the current week, the next week and week 1, so the
 #               census can check that a week spans several game days. Runs any time.
+#               Also recaptures one preseason week (seasontype=1) and one postseason week
+#               (seasontype=3), so the week index can be checked outside the regular season.
 #   nfl-live    a game that is actually being played. Refuses unless the scoreboard
 #               shows one, and rolls back if the summary it gets has neither drives
 #               nor a situation - which is what a pre-game payload looks like, and
@@ -175,7 +177,8 @@ validate_body() {
         # corpus that had real live data in it.
         nfl-summary-live.json) shape='((.drives.previous // [] | length) > 0) or (.situation != null)' ;;
         # A week spans several game days. A one-day scoreboard saved under a week name must fail here.
-        nfl-scoreboard-week-*.json) shape='(.events | type == "array") and ((.events | length) > 0) and (([.events[].date[0:10]] | unique | length) >= 2)' ;;
+        # The *-week- arm is the preseason and postseason samples: same week shape, other season types.
+        nfl-scoreboard-*week-*.json) shape='(.events | type == "array") and ((.events | length) > 0) and (([.events[].date[0:10]] | unique | length) >= 2)' ;;
         nfl-scoreboard-sunday-*.json) shape='(.events | type == "array") and ((.events | length) >= 8)' ;;
         nfl-scoreboard-emptyday.json) shape='(.events | type == "array") and ((.events | length) == 0)' ;;
         nfl-scoreboard-*.json) shape='(.events | type == "array") and ((.leagues | length) > 0)' ;;
@@ -316,6 +319,16 @@ if [[ $MODE == nfl-week ]]; then
         capture_body "$name" "$NFL_DATA/scoreboard?seasontype=2&week=$week"
     done
 
+    # One preseason and one postseason week. The week numbers are the calendar entries'
+    # `value`s, not the numbers in their labels: "Preseason Week 1" is week 2, and the
+    # postseason's Wild Card round is week 1. Both files keep the regular-season shape.
+    name=nfl-scoreboard-preseason-week-2.json
+    WEEK_FILES+=("$name")
+    capture_body "$name" "$NFL_DATA/scoreboard?seasontype=1&week=2"
+    name=nfl-scoreboard-postseason-week-1.json
+    WEEK_FILES+=("$name")
+    capture_body "$name" "$NFL_DATA/scoreboard?seasontype=3&week=1"
+
     if [[ -e $TARGET ]]; then
         cp -a -- "$TARGET" "$STAGING/previous"
     fi
@@ -325,9 +338,9 @@ if [[ $MODE == nfl-week ]]; then
     done
     # Replace only the week lines, leaving the base corpus entries and the header intact.
     if [[ -e $TARGET/SIZES.txt ]]; then
-        grep -vE '^nfl-scoreboard-week-' -- "$TARGET/SIZES.txt" > "$STAGING/SIZES.txt" || true
+        grep -vE '^nfl-scoreboard-((pre|post)season-)?week-' -- "$TARGET/SIZES.txt" > "$STAGING/SIZES.txt" || true
     fi
-    grep -E '^nfl-scoreboard-week-' -- "$CAPTURE/SIZES.txt" >> "$STAGING/SIZES.txt"
+    grep -E '^nfl-scoreboard-((pre|post)season-)?week-' -- "$CAPTURE/SIZES.txt" >> "$STAGING/SIZES.txt"
     mv -- "$STAGING/SIZES.txt" "$TARGET/SIZES.txt"
     complete=1
     printf 'Captured %s week scoreboards in %s\n' "${#WEEK_FILES[@]}" "$TARGET"

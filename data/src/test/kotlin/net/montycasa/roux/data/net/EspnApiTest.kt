@@ -35,6 +35,65 @@ class EspnApiTest {
         }
 
     @Test
+    fun aWeekRequestHitsTheWeekScoreboard() =
+        runBlocking {
+            MockEngine { respond("{}", HttpStatusCode.OK) }.use { engine ->
+                EspnHttpClientFactory.create(engine, "test-version").use { client ->
+                    val result = EspnApi(client).weekScoreboard(seasonType = 1, week = 2)
+
+                    assertTrue("Expected Success, got $result", result is ApiResult.Success)
+                    assertEquals(
+                        "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=1&week=2",
+                        engine.requestHistory
+                            .single()
+                            .url
+                            .toString(),
+                    )
+                }
+            }
+        }
+
+    @Test
+    fun theCurrentWeekRequestAsksForNoDayAndNoWeek() =
+        runBlocking {
+            MockEngine { respond("{}", HttpStatusCode.OK) }.use { engine ->
+                EspnHttpClientFactory.create(engine, "test-version").use { client ->
+                    val result = EspnApi(client).currentScoreboard()
+
+                    assertTrue("Expected Success, got $result", result is ApiResult.Success)
+                    assertEquals(
+                        "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
+                        engine.requestHistory
+                            .single()
+                            .url
+                            .toString(),
+                    )
+                }
+            }
+        }
+
+    @Test
+    fun aWeekRequestOutsideTheSeasonTypesBuildsNoRequest() =
+        runBlocking {
+            MockEngine { respond("{}", HttpStatusCode.OK) }.use { engine ->
+                EspnHttpClientFactory.create(engine, "test-version").use { client ->
+                    val api = EspnApi(client)
+
+                    // 4 is the off season: a calendar group with no weeks, so there is nothing to ask for.
+                    for ((seasonType, week) in listOf(0 to 1, 4 to 1, 2 to 0, 2 to -1)) {
+                        assertThrows(
+                            "seasontype $seasonType week $week must be rejected",
+                            IllegalArgumentException::class.java,
+                        ) {
+                            runBlocking { api.weekScoreboard(seasonType, week) }
+                        }
+                        assertTrue("'$seasonType/$week' must build no request", engine.requestHistory.isEmpty())
+                    }
+                }
+            }
+        }
+
+    @Test
     fun aGameSummaryRequestNamesTheEventInTheQuery() =
         runBlocking {
             MockEngine { respond("{}", HttpStatusCode.OK) }.use { engine ->

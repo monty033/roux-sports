@@ -1,6 +1,7 @@
 package net.montycasa.roux.domain.repo
 
 import net.montycasa.roux.domain.Loadable
+import net.montycasa.roux.domain.model.DateIndexEntry
 import net.montycasa.roux.domain.model.ScoreDay
 
 /**
@@ -78,4 +79,32 @@ interface ScoresRepository {
      * on Scores. The default answers null so simple implementations and test doubles stay honest.
      */
     suspend fun openingNight(startDate: String): String? = null
+
+    /**
+     * The sparse game days of the weeks around [date], each with that day's game count.
+     *
+     * One entry per day that has at least one game, in date order, with no zero-count days: a league that plays
+     * only a few days a week (football: Thursday, Sunday, Monday) reports only those days, so a day strip can
+     * swipe between game days directly instead of paging through empty ones. [date] is an ISO `YYYY-MM-DD` day;
+     * the week it falls in is the center, and [weeksBefore] and [weeksAfter] widen the window by that many whole
+     * weeks on either side - the defaults give the center week and its two neighbors. The screen asks for the
+     * default window first, then extends it one week at a time by passing a day from the edge week it has reached
+     * with a one-sided window (`weeksBefore = 1, weeksAfter = 0`). Week neighbors cross season types: the week
+     * after the last preseason week is regular-season week 1.
+     *
+     * A cached week younger than a day is served without a request; [forceRefresh] (pull-to-refresh) refetches
+     * the weeks in the window even then. A week that cannot be fetched contributes nothing rather than failing
+     * the whole window, and an empty result means no indexed week applies - the off season has no weeks to index.
+     * This method is the caller's explicit request for week coverage: it is never part of a day load, so a day
+     * poll still costs exactly its one dated request.
+     *
+     * The default answers empty so implementations without a week index (hockey, whose feed reports its own
+     * dense date index on every day) stay untouched.
+     */
+    suspend fun gameDaysAroundWeekOf(
+        date: String,
+        weeksBefore: Int = 1,
+        weeksAfter: Int = 1,
+        forceRefresh: Boolean = false,
+    ): List<DateIndexEntry> = emptyList()
 }
