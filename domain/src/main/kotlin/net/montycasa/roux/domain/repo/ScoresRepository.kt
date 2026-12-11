@@ -39,6 +39,27 @@ interface ScoresRepository {
     )
 
     /**
+     * Warms exactly [neighborDates], the game days either side of [date] in the caller's index.
+     *
+     * [prefetchAdjacent] warms the calendar days either side, which is right for a league that plays every day and
+     * wrong for one that swipes between sparse game days: most of those fetches are empty days the pager can never
+     * reach. A caller holding a sparse index passes that index's neighbors here instead, and an implementation with
+     * such an index warms only those dates. Only dates without a fresh copy are fetched, failures are ignored and
+     * no exception escapes, exactly as [prefetchAdjacent] promises.
+     *
+     * The default body delegates to [prefetchAdjacent], so an implementation without a sparse index (hockey) keeps
+     * its calendar warming untouched. An empty [neighborDates] means the caller holds no index day to reach, and
+     * the sparse implementation answers it by warming nothing rather than falling back to calendar days.
+     */
+    suspend fun prefetchNeighborDays(
+        date: String,
+        today: String,
+        neighborDates: List<String>,
+    ) {
+        prefetchAdjacent(date, today)
+    }
+
+    /**
      * The slate for [date], requested even when a fresh copy already exists.
      *
      * [loadDay] deliberately answers a fresh cache without touching the network, which is right for

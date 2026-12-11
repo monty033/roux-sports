@@ -379,6 +379,49 @@ class NflScoresRepositoryImplTest {
             assertEquals(listOf(query(NEXT_DAY)), harness.requests)
         }
 
+    /**
+     * The pager swipes between sparse game days, so warming Sunday must fetch Thursday and Monday - the game
+     * days either side in the index - and not Saturday and Tuesday, the calendar days, which hold no games and
+     * cannot be reached by a swipe.
+     */
+    @Test
+    fun prefetchNeighborDaysFetchesExactlyTheGivenGameDays() =
+        runBlocking {
+            val harness = harness()
+            val thu = "2026-11-19"
+            val sun = "2026-11-22"
+            val mon = "2026-11-23"
+
+            harness.repository.prefetchNeighborDays(sun, sun, listOf(thu, mon))
+
+            assertEquals(listOf(query(thu), query(mon)), harness.requests)
+        }
+
+    @Test
+    fun prefetchNeighborDaysWithNoNeighborGameDaysMakesNoRequest() =
+        runBlocking {
+            val harness = harness()
+
+            harness.repository.prefetchNeighborDays(SUNDAY, SUNDAY, emptyList())
+
+            assertTrue("an empty neighbor list must not fall back to calendar days", harness.requests.isEmpty())
+        }
+
+    @Test
+    fun prefetchNeighborDaysFetchesOnlyTheNeighborWithoutAFreshCopy() =
+        runBlocking {
+            val harness = harness { _ -> throw IOException("offline") }
+            val now = harness.clock.now()
+            // As in the calendar test above: the earlier neighbor is finished and past, so fresh; the later one
+            // is a future day whose copy is stale.
+            harness.cache.put(CacheKey(CacheKind.NflScore, PREVIOUS_DAY), fixtureBytes, now)
+            harness.cache.put(CacheKey(CacheKind.NflScore, NEXT_DAY), fixtureBytes, now - 7.hours)
+
+            harness.repository.prefetchNeighborDays(DAY, DAY, listOf(PREVIOUS_DAY, NEXT_DAY))
+
+            assertEquals(listOf(query(NEXT_DAY)), harness.requests)
+        }
+
     @Test
     fun anNflLoadLeavesTheNhlEntryForTheSameDateByteIdentical() =
         runBlocking {

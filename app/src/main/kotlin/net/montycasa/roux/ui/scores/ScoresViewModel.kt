@@ -437,6 +437,11 @@ class ScoresViewModel(
      * The delay is the whole point: without it every day the user flicks past would start two speculative fetches.
      * A load that produced no slate schedules nothing - its neighbours would fail the same way, and a request whose
      * only outcome is an error is noise on a battery.
+     *
+     * Hockey warms the calendar days either side, exactly as it always has. Football swipes between the sparse
+     * game days of the index this screen already holds, so it warms the neighboring game days in that index
+     * instead: reading the held index adds no request to the poll, and scheduling still happens only where a load
+     * has just landed, once per load and never on a tick of its own.
      */
     private fun schedulePrefetch(
         league: League,
@@ -450,8 +455,31 @@ class ScoresViewModel(
         prefetchJob =
             viewModelScope.launch {
                 delay(PREFETCH_SETTLE_MS)
-                repository.prefetchAdjacent(date, today)
+                if (league == League.NFL) {
+                    val neighbors = nflNeighborDates(date)
+                    // An empty index - the off-season - holds no game day to reach, so nothing is warmed rather
+                    // than falling back to calendar days the pager cannot swipe to.
+                    if (neighbors.isEmpty()) return@launch
+                    repository.prefetchNeighborDays(date, today, neighbors)
+                } else {
+                    repository.prefetchAdjacent(date, today)
+                }
             }
+    }
+
+    /**
+     * The game days either side of [date] in the NFL index this screen holds, in date order.
+     *
+     * The strict comparisons exclude [date] itself whether or not the index holds it, and ISO dates sort
+     * lexicographically, so the predecessor and successor in the index are the pages either side of the
+     * selection. Derived from the held index only: asking for the index again here would put a second request
+     * on the poll path this warming rides along with.
+     */
+    private fun nflNeighborDates(date: String): List<String> {
+        val index = nflGameDays.value
+        val before = index.lastOrNull { it.date < date }?.date
+        val after = index.firstOrNull { it.date > date }?.date
+        return listOfNotNull(before, after)
     }
 
     /**
