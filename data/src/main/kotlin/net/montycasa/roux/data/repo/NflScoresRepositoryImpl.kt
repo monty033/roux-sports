@@ -557,6 +557,31 @@ internal class NflScoresRepositoryImpl(
             }
         }
 
+    override suspend fun prefetchNeighborDays(
+        date: String,
+        today: String,
+        neighborDates: List<String>,
+    ): Unit =
+        withContext(ioDispatcher) {
+            val neighbors = neighborDates.distinct().filter { it != date }
+            // No index day to reach means nothing to warm. Falling back to the calendar days either side would
+            // fetch empty days the pager cannot swipe to, which is the waste this method exists to remove.
+            if (neighbors.isEmpty()) return@withContext
+            for (neighbor in neighbors) {
+                try {
+                    val cached = readCached(neighbor, today)
+                    if (cached != null && !isStale(cached, clock.now(), today)) continue
+                    // Through the shared flight, so a neighbor already being loaded does not get a second request.
+                    sharedFetch(neighbor) { fetch(neighbor, today) }
+                } catch (cancellation: CancellationException) {
+                    // Cancellation is the caller's decision, not a failure of speculative work.
+                    throw cancellation
+                } catch (_: Exception) {
+                    // Speculative work never surfaces.
+                }
+            }
+        }
+
     private suspend fun fetchAndStore(
         date: String,
         today: String,

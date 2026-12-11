@@ -1327,6 +1327,11 @@ class ScoresViewModelTest {
         runTest {
             val nhl = FakeScoresRepository(testScheduler)
             val nfl = FakeScoresRepository(testScheduler)
+            // Football warms only the neighboring game days of its index, so the index has to hold the landing
+            // day and a neighbor for the warm-up below to exist at all.
+            nfl.gameDaysRespond = { _, _, _, _ ->
+                listOf(DateIndexEntry("2026-10-26", 1), DateIndexEntry("2026-10-29", 1))
+            }
             nfl.respond = { date, _ ->
                 delay(700)
                 freshDay(date)
@@ -1347,6 +1352,114 @@ class ScoresViewModelTest {
                 advanceTimeBy(800)
                 runCurrent()
                 assertTrue("football warms its own neighbours once it loads", nfl.prefetchCalls.isNotEmpty())
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    /**
+     * Viewing Sunday warms Thursday and Monday: the neighboring game days in the sparse index, not Saturday and
+     * Tuesday, the calendar days either side that hold no games and cannot be swiped to.
+     */
+    @Test
+    fun viewingSundayWarmsThursdayAndMondayNotTheCalendarDays() =
+        runTest {
+            val thu = "2026-10-29"
+            val sun = "2026-11-01"
+            val mon = "2026-11-02"
+            val index = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1))
+            val nhl = FakeScoresRepository(testScheduler)
+            val nfl = FakeScoresRepository(testScheduler)
+            nfl.gameDaysRespond = { _, _, _, _ -> index }
+            nfl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(nflGame(date)), emptyList(), 0), Freshness.Fresh, null) }
+            val viewModel =
+                routedViewModel(
+                    nhl,
+                    nfl,
+                    FakePreferencesRepository(storedOnly = false),
+                    clock = FixedClock(Instant.parse("2026-11-01T16:00:00Z")),
+                )
+            viewModel.selectLeague("nfl")
+
+            viewModel.uiState.test {
+                awaitItem()
+                runCurrent()
+                assertEquals(sun, expectMostRecentItem().selectedDate)
+                advanceTimeBy(600)
+                runCurrent()
+
+                assertEquals(
+                    listOf(listOf(thu, mon)),
+                    nfl.neighborPrefetchCalls.map { it.neighborDates },
+                )
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    /** The first game day in the index has no predecessor, so only the next game day is warmed. */
+    @Test
+    fun viewingTheFirstGameDayWarmsOnlyTheNextOne() =
+        runTest {
+            val thu = "2026-10-29"
+            val sun = "2026-11-01"
+            val mon = "2026-11-02"
+            val index = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1))
+            val nhl = FakeScoresRepository(testScheduler)
+            val nfl = FakeScoresRepository(testScheduler)
+            nfl.gameDaysRespond = { _, _, _, _ -> index }
+            nfl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(nflGame(date)), emptyList(), 0), Freshness.Fresh, null) }
+            val viewModel =
+                routedViewModel(
+                    nhl,
+                    nfl,
+                    FakePreferencesRepository(storedOnly = false),
+                    clock = FixedClock(Instant.parse("2026-10-27T16:00:00Z")),
+                )
+            viewModel.selectLeague("nfl")
+
+            viewModel.uiState.test {
+                awaitItem()
+                runCurrent()
+                // Opening on the Tuesday lands on Thursday, the first game day held.
+                assertEquals(thu, expectMostRecentItem().selectedDate)
+                advanceTimeBy(600)
+                runCurrent()
+
+                assertEquals(
+                    listOf(listOf(sun)),
+                    nfl.neighborPrefetchCalls.map { it.neighborDates },
+                )
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    /**
+     * An empty index - the off-season - holds no game day to reach, so football warms nothing at all rather than
+     * falling back to the calendar days either side.
+     */
+    @Test
+    fun anEmptyNflIndexWarmsNothing() =
+        runTest {
+            val nhl = FakeScoresRepository(testScheduler)
+            val nfl = FakeScoresRepository(testScheduler)
+            nfl.gameDaysRespond = { _, _, _, _ -> emptyList() }
+            nfl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(nflGame(date)), emptyList(), 0), Freshness.Fresh, null) }
+            val viewModel =
+                routedViewModel(
+                    nhl,
+                    nfl,
+                    FakePreferencesRepository(storedOnly = false),
+                    clock = FixedClock(Instant.parse("2026-10-27T16:00:00Z")),
+                )
+            viewModel.selectLeague("nfl")
+
+            viewModel.uiState.test {
+                awaitItem()
+                runCurrent()
+                advanceTimeBy(1_000)
+                runCurrent()
+
+                assertTrue("no neighbor warm-up may fire on an empty index", nfl.neighborPrefetchCalls.isEmpty())
+                assertEquals("no warm-up of either kind may fire on an empty index", 0, nfl.prefetchCalls.size)
                 cancelAndIgnoreRemainingEvents()
             }
         }
@@ -1764,6 +1877,26 @@ private class FakeScoresRepository(
         date: String,
         today: String,
     ) {
+        prefetchCalls += Call(scheduler.currentTime, date, today)
+    }
+
+    data class NeighborCall(
+        val at: Long,
+        val date: String,
+        val today: String,
+        val neighborDates: List<String>,
+    )
+
+    /** Every neighbor warm-up, beside [prefetchCalls]: which game days were passed decides what is fetched. */
+    val neighborPrefetchCalls = mutableListOf<NeighborCall>()
+
+    override suspend fun prefetchNeighborDays(
+        date: String,
+        today: String,
+        neighborDates: List<String>,
+    ) {
+        neighborPrefetchCalls += NeighborCall(scheduler.currentTime, date, today, neighborDates)
+        // A neighbor warm-up is still the warm-up the older tests count, so it lands in both lists.
         prefetchCalls += Call(scheduler.currentTime, date, today)
     }
 
