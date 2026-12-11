@@ -8,20 +8,19 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import net.montycasa.roux.data.cache.ResponseCache
 import net.montycasa.roux.data.net.EspnApi
 import net.montycasa.roux.data.net.EspnHttpClientFactory
 import net.montycasa.roux.data.net.NhlApi
 import net.montycasa.roux.data.net.NhlHttpClientFactory
 import net.montycasa.roux.data.nhl.NhlAdapter
-import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.DateIndexEntry
-import net.montycasa.roux.domain.model.ScoreDay
-import net.montycasa.roux.domain.repo.ScoresRepository
 import okio.FileSystem
 import okio.Path.Companion.toPath
 import okio.fakefilesystem.FakeFileSystem
@@ -33,6 +32,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.hours
@@ -60,45 +60,6 @@ class NflWeekIndexRepositoryTest {
         val requests: List<String>,
         val clock: MutableClock,
     )
-
-    /** Counts week-index calls at the repository boundary, so a concurrency test can wait for both callers. */
-    private class CountingWeeks(
-        private val delegate: ScoresRepository,
-    ) : ScoresRepository {
-        val loads = AtomicInteger()
-
-        override suspend fun loadDay(
-            date: String,
-            today: String,
-        ): Loadable<ScoreDay> = delegate.loadDay(date, today)
-
-        override suspend fun refreshDay(
-            date: String,
-            today: String,
-        ): Loadable<ScoreDay> = delegate.refreshDay(date, today)
-
-        override suspend fun cachedDay(
-            date: String,
-            today: String,
-        ): ScoreDay? = delegate.cachedDay(date, today)
-
-        override suspend fun prefetchAdjacent(
-            date: String,
-            today: String,
-        ) = delegate.prefetchAdjacent(date, today)
-
-        override suspend fun openingNight(startDate: String): String? = delegate.openingNight(startDate)
-
-        override suspend fun gameDaysAroundWeekOf(
-            date: String,
-            weeksBefore: Int,
-            weeksAfter: Int,
-            forceRefresh: Boolean,
-        ): List<DateIndexEntry> {
-            loads.incrementAndGet()
-            return delegate.gameDaysAroundWeekOf(date, weeksBefore, weeksAfter, forceRefresh)
-        }
-    }
 
     private fun labelOf(request: HttpRequestData): String {
         val params = request.url.parameters
@@ -130,15 +91,17 @@ class NflWeekIndexRepositoryTest {
 
     private fun harness(
         failLabel: String? = null,
-        gate: CompletableDeferred<Unit>? = null,
+        /** A gate per request label: that label's request suspends in the engine until the gate completes. */
+        gates: Map<String, CompletableDeferred<Unit>> = emptyMap(),
         realFiles: Boolean = false,
+        ioDispatcher: CoroutineContext = Dispatchers.IO,
     ): Harness {
         val requests = CopyOnWriteArrayList<String>()
         val engine =
             MockEngine { request ->
                 val label = labelOf(request)
                 requests += label
-                gate?.await()
+                gates[label]?.await()
                 if (label == failLabel) {
                     respond("down", HttpStatusCode.InternalServerError)
                 } else {
@@ -150,8 +113,8 @@ class NflWeekIndexRepositoryTest {
                 }
             }
         val clock = MutableClock()
-        // The fake file system is not safe for the concurrent reads one test makes (the coalescing suite
-        // found the same), so that test runs on a real temporary directory instead.
+        // The fake file system is not safe for concurrent reads (the coalescing suite found the same),
+        // so the concurrent test runs on a real temporary directory instead.
         val cache =
             if (realFiles) {
                 ResponseCache(FileSystem.SYSTEM, temporaryFolder.root.absolutePath.toPath(), clock)
@@ -160,7 +123,7 @@ class NflWeekIndexRepositoryTest {
             }
         val api = EspnApi(client = EspnHttpClientFactory.create(engine, "test-version"))
         return Harness(
-            NflScoresRepositoryImpl(api, cache, clock, Dispatchers.IO),
+            NflScoresRepositoryImpl(api, cache, clock, ioDispatcher),
             requests,
             clock,
         )
@@ -259,22 +222,33 @@ class NflWeekIndexRepositoryTest {
         }
 
     @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun concurrentRequestsForOneWeekMakeOneRequestPerWeek() =
-        runBlocking {
-            val gate = CompletableDeferred<Unit>()
-            val harness = harness(gate = gate, realFiles = true)
-            val counting = CountingWeeks(harness.repository)
+        runTest {
+            // Both callers and the repository's own flight scope run on one test
+            // dispatcher, so nothing runs except when this test pumps the scheduler:
+            // there is no wall clock in the interleaving for a loaded suite to stretch.
+            // Each request label also has its own gate in the engine. Advancing until
+            // idle therefore runs the first caller onto its gated request and the
+            // second caller onto the flight that request is serving - parked there,
+            // having already passed its cache check - before the gate is opened and
+            // the flight can be forgotten. That holds for the bare calendar request
+            // and then for each week in turn, which the old single gate (opened after
+            // a 500ms sleep, weeks 10 and 12 ungated) never arranged.
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val gates =
+                listOf("bare", "2:10", "2:12").associateWith { CompletableDeferred<Unit>() }
+            val harness = harness(gates = gates, realFiles = true, ioDispatcher = dispatcher)
             val runs =
                 (1..2).map {
-                    async(Dispatchers.IO) { counting.gameDaysAroundWeekOf(SATURDAY) }
+                    async(dispatcher) { harness.repository.gameDaysAroundWeekOf(SATURDAY) }
                 }
 
-            withTimeout(10.seconds) {
-                while (counting.loads.get() < 2) delay(10)
+            gates.values.forEach { gate ->
+                advanceUntilIdle()
+                gate.complete(Unit)
             }
-            // Both callers are in; a moment lets each reach its first flight before the gate opens.
-            delay(500)
-            gate.complete(Unit)
+            advanceUntilIdle()
             val answers = runs.map { it.await() }
 
             assertEquals(listOf("bare", "2:10", "2:12"), harness.requests)
