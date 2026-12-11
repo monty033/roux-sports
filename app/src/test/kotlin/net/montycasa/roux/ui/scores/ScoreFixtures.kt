@@ -193,6 +193,24 @@ class ScoresIntegrationApp : RouxApp() {
                                         ScoreFixture.nfl("2026-11-18", "nfl-teams.json")
                                     }
 
+                                    // A whole week, which the football scores page reads one week at a time.
+                                    // The captures that exist answer their own weeks; any other week answers
+                                    // with the container date's capture, whose one game is the row the
+                                    // dated slates drew before football paged by the week.
+                                    request.url.encodedPath == "/apis/site/v2/sports/football/nfl/scoreboard" &&
+                                        request.url.parameters["seasontype"] != null -> {
+                                        val weekKey =
+                                            "${request.url.parameters["seasontype"]}:${request.url.parameters["week"]}"
+                                        when (weekKey) {
+                                            "2:11" -> ScoreFixture.nfl("2026-11-18", "nfl-scoreboard-week-11.json")
+                                            "2:12" -> ScoreFixture.nfl("2026-11-18", "nfl-scoreboard-week-12.json")
+                                            "2:1" -> ScoreFixture.nfl("2026-11-18", "nfl-scoreboard-week-1.json")
+                                            "1:2" -> ScoreFixture.nfl("2026-11-18", "nfl-scoreboard-preseason-week-2.json")
+                                            "3:1" -> ScoreFixture.nfl("2026-11-18", "nfl-scoreboard-postseason-week-1.json")
+                                            else -> ScoreFixture.nfl("2026-10-24", "nfl-scoreboard-2026-10-24.json")
+                                        }
+                                    }
+
                                     // A day the feed has no games for. A dated request is served from its own capture,
                                     // because serving every date an empty day is how a screen with no rows passed the
                                     // suite: the harness could not tell an empty league from a broken one.

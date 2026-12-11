@@ -35,9 +35,10 @@ import kotlinx.datetime.toLocalDateTime
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.Loadable
-import net.montycasa.roux.domain.model.DateIndexEntry
 import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.League
+import net.montycasa.roux.domain.model.NflWeekInfo
+import net.montycasa.roux.domain.model.NflWeekWindow
 import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.policy.DateStrip
@@ -88,13 +89,18 @@ class ScoresViewModel(
     // A date the viewer chose, including one chosen before the first load lands; it is never overridden.
     private var userPickedDate = false
 
-    // NFL's sparse game-day index, kept apart from any day load: an NFL day reports no index of its own, and
-    // the poll must never ask for this one. It is loaded when NFL is first shown, extended a week at a time
-    // when the selection reaches either edge, and force-refreshed only by a pull.
-    private val nflGameDays = MutableStateFlow<List<DateIndexEntry>>(emptyList())
-    private var nflIndexLoaded = false
+    // NFL's week window, kept apart from any poll: the poll loads one week at a time and must never ask for
+    // this. It is loaded when NFL is first shown - this week plus and minus one, which is also every page the
+    // pager can reach without asking again - extended a week at a time when the selection reaches either
+    // edge, and force-refreshed only by a pull. The games each fetched week holds ride along in
+    // [nflWeekGames], so a neighbor page draws from what the window already read rather than asking again.
+    private val nflWeeks = MutableStateFlow<List<NflWeekInfo>>(emptyList())
+    private val nflWeekGames = MutableStateFlow<Map<String, List<Game>>>(emptyMap())
+    private var nflWeeksLoaded = false
     private var nflAnchorPending = true
     private var nflForceRefreshSeen = 0L
+    private var nflCurrentWeekId: String? = null
+    private var nflForceWindowPending = false
     private val nflExtensionSidesRequested = mutableSetOf<String>()
 
     // The league the running poll last served, so a switch can be told from an ordinary restart: a switch is
@@ -175,10 +181,15 @@ class ScoresViewModel(
             }.flatMapLatest { request -> pollDay(request) },
             settings(),
             offSeason,
-            nflGameDays,
-        ) { load, settings, seasons, nflDays ->
+            combine(nflWeeks, nflWeekGames) { weeks, games -> weeks to games },
+        ) { load, settings, seasons, nflWindow ->
+            val (nflWeekList, nflGamesByWeek) = nflWindow
+            val football = load.league == League.NFL
             val day = load.value.data
             val season = seasons[load.league]
+            // Football's selection is a week, held as a date inside it: the week is whichever held week
+            // contains that date, the later one where two ranges share the Wednesday between them.
+            val selectedWeek = if (football) nflWeekInfoForDate(load.date, nflWeekList) else null
             // Re-evaluate the selected day's own window. The off-season copy is kept only while the
             // page is the last game day or a dark day: moving to the regular season removes the card
             // and restores the favourites filter.
@@ -190,17 +201,43 @@ class ScoresViewModel(
                         nextGameDate = it.nextGameDate,
                     )
                 }
+            // A week page is the last games, opening night or a known-empty dark week when its own range
+            // holds those days - the day rule over the week's range instead of its single date.
+            val weekDark =
+                football &&
+                    season != null &&
+                    selectedWeek != null &&
+                    nflGamesByWeek[selectedWeek.id.key].isNullOrEmpty() &&
+                    (selectedWeek.startDate ?: "") > season.lastGameDate &&
+                    (season.nextGameDate == null || (selectedWeek.startDate ?: "") < season.nextGameDate)
+            val weekOffSeason =
+                football &&
+                    season != null &&
+                    selectedWeek != null &&
+                    (
+                        weekDark ||
+                            (season.openingNight?.let { selectedWeek.contains(it.date) } == true) ||
+                            selectedWeek.contains(season.lastGameDate)
+                    )
             val showingOffSeason =
                 season != null &&
                     (
                         window is SeasonWindow.Dark ||
                             load.date == season.lastGameDate ||
-                            load.date == season.openingNight?.date
+                            load.date == season.openingNight?.date ||
+                            weekOffSeason
                     )
             val viewedSeason = season.takeIf { showingOffSeason }
             // The favourites rule belongs to the finals landing, not opening night: the opener is a
             // regular-season day, so the filter applies there exactly as it does in October.
-            val finalsWindow = season != null && (window is SeasonWindow.Dark || load.date == season.lastGameDate)
+            val finalsWindow =
+                season != null &&
+                    (
+                        window is SeasonWindow.Dark ||
+                            load.date == season.lastGameDate ||
+                            weekDark ||
+                            (football && selectedWeek?.contains(season.lastGameDate) == true)
+                    )
             val games = day?.games.orEmpty()
             val filtered =
                 FavoritesOrdering.filter(
@@ -209,6 +246,35 @@ class ScoresViewModel(
                     settings.only,
                     allGames = finalsWindow,
                 )
+            // Every held week filtered under this same snapshot, so a neighbor page cannot carry rows built
+            // under a favourite set the state no longer reports. Hockey's neighbor rows ride [rowsByDate] below.
+            val rowsByWeek =
+                if (football) {
+                    nflGamesByWeek.mapValues { (weekKey, weekGames) ->
+                        val info = nflWeekList.firstOrNull { it.id.key == weekKey }
+                        val weekAllGames =
+                            season != null &&
+                                info != null &&
+                                (
+                                    info.contains(season.lastGameDate) ||
+                                        (
+                                            weekGames.isEmpty() &&
+                                                (info.startDate ?: "") > season.lastGameDate &&
+                                                (season.nextGameDate == null || (info.startDate ?: "") < season.nextGameDate)
+                                        )
+                                )
+                        val weekFiltered =
+                            FavoritesOrdering.filter(
+                                weekGames,
+                                settings.favourites,
+                                settings.only,
+                                allGames = (finalsWindow && selectedWeek?.id?.key == weekKey) || weekAllGames,
+                            )
+                        ScoresOrdering.order(weekFiltered.rows, settings.favourites)
+                    }
+                } else {
+                    emptyMap()
+                }
             ScoresUiState(
                 selectedDate = load.date,
                 today = load.today,
@@ -225,12 +291,26 @@ class ScoresViewModel(
                 isRefreshing = load.refreshing,
                 error = load.value.error,
                 freshness = load.value.freshness,
-                // NFL's day load reports no index and must not overwrite the week index held here; hockey's
-                // feed reports its own dense index on every day, which stays exactly as it was.
-                dateIndex = if (load.league == League.NFL) nflDays else day?.dateIndex.orEmpty(),
+                // Football's index is the game days of the weeks held here, which the calendar dots read;
+                // hockey's feed reports its own dense index on every day, which stays exactly as it was.
+                dateIndex =
+                    if (load.league == League.NFL) {
+                        nflWeekList
+                            .flatMap { it.gameDays }
+                            .filter { it.numberOfGames > 0 }
+                            .associateBy { it.date }
+                            .values
+                            .sortedBy { it.date }
+                    } else {
+                        day?.dateIndex.orEmpty()
+                    },
                 selectedLeagueId = load.league.id,
-                week = day?.week,
+                week = if (football) selectedWeek?.id?.week ?: day?.week else day?.week,
                 offSeason = viewedSeason,
+                nflWeeks = if (football) nflWeekList else emptyList(),
+                selectedWeekId = selectedWeek?.id?.key,
+                loadedWeekId = load.weekId,
+                rowsByWeek = rowsByWeek,
             )
         }.stateIn(
             viewModelScope,
@@ -291,6 +371,13 @@ class ScoresViewModel(
     private val neighbourRows: Flow<Map<RememberedDay, List<Game>>> =
         neighbourRequest
             .transformLatest { (dates, selected, league) ->
+                // Football's neighbor pages are weeks the window already fetched, held in [nflWeekGames] and
+                // exposed through the day state: reading dated cache copies for them would ask for days this
+                // screen never pages to. Hockey reads its neighbors from disk below, exactly as it always has.
+                if (league == League.NFL) {
+                    emit(rowsByDate.value)
+                    return@transformLatest
+                }
                 val at = dates.indexOf(selected)
                 // The selection is included: a page draws from this map the moment it settles, and the day you settle on
                 // has to have an entry of its own before its load lands.
@@ -376,7 +463,16 @@ class ScoresViewModel(
 
     fun selectDate(date: String) {
         userPickedDate = true
-        selectedDate.value = date
+        // Football pages are weeks, so a date picked off the calendar lands on the week containing it, and a
+        // week id from the pager or the shelf lands on that week: both are held here as a date inside the
+        // week, which is what every other reader of [selectedDate] already expects. Hockey keeps the date.
+        if (routedLeague.value == League.NFL) {
+            val weeks = nflWeeks.value
+            val info = weeks.firstOrNull { it.id.key == date } ?: nflWeekInfoForDate(date, weeks)
+            selectedDate.value = info?.let { representativeDate(it, date) } ?: date
+        } else {
+            selectedDate.value = date
+        }
     }
 
     fun setFavouritesOnly(enabled: Boolean) {
@@ -438,10 +534,9 @@ class ScoresViewModel(
      * A load that produced no slate schedules nothing - its neighbours would fail the same way, and a request whose
      * only outcome is an error is noise on a battery.
      *
-     * Hockey warms the calendar days either side, exactly as it always has. Football swipes between the sparse
-     * game days of the index this screen already holds, so it warms the neighboring game days in that index
-     * instead: reading the held index adds no request to the poll, and scheduling still happens only where a load
-     * has just landed, once per load and never on a tick of its own.
+     * Hockey warms the calendar days either side, exactly as it always has. Football warms nothing: its
+     * neighbor pages are the weeks either side of the selection, and the week window fetched them already -
+     * warming their days would spend dated requests on pages this screen never draws.
      */
     private fun schedulePrefetch(
         league: League,
@@ -450,36 +545,13 @@ class ScoresViewModel(
         hasSlate: Boolean,
     ) {
         prefetchJob?.cancel()
-        if (!hasSlate) return
+        if (!hasSlate || league == League.NFL) return
         val repository = repositoryFor(league)
         prefetchJob =
             viewModelScope.launch {
                 delay(PREFETCH_SETTLE_MS)
-                if (league == League.NFL) {
-                    val neighbors = nflNeighborDates(date)
-                    // An empty index - the off-season - holds no game day to reach, so nothing is warmed rather
-                    // than falling back to calendar days the pager cannot swipe to.
-                    if (neighbors.isEmpty()) return@launch
-                    repository.prefetchNeighborDays(date, today, neighbors)
-                } else {
-                    repository.prefetchAdjacent(date, today)
-                }
+                repository.prefetchAdjacent(date, today)
             }
-    }
-
-    /**
-     * The game days either side of [date] in the NFL index this screen holds, in date order.
-     *
-     * The strict comparisons exclude [date] itself whether or not the index holds it, and ISO dates sort
-     * lexicographically, so the predecessor and successor in the index are the pages either side of the
-     * selection. Derived from the held index only: asking for the index again here would put a second request
-     * on the poll path this warming rides along with.
-     */
-    private fun nflNeighborDates(date: String): List<String> {
-        val index = nflGameDays.value
-        val before = index.lastOrNull { it.date < date }?.date
-        val after = index.firstOrNull { it.date > date }?.date
-        return listOfNotNull(before, after)
     }
 
     /**
@@ -580,51 +652,58 @@ class ScoresViewModel(
         }
 
     /**
-     * Brings the NFL game-day index up to date for a poll about to start, and reports whether the selection
-     * moved - in which case this poll ends and the new day's load begins, exactly as the off-season default
+     * Brings the NFL week window up to date for a poll about to start, and reports whether the selection
+     * moved - in which case this poll ends and the new week's load begins, exactly as the off-season default
      * ends it.
      *
-     * Called once, before the poll loop, and never from inside it: a poll tick costs its one dated request
-     * and must never call [ScoresRepository.gameDaysAroundWeekOf]. The index is loaded for the week of today
-     * plus/minus one week when NFL is shown, extended by one week on a side when the selection reaches that
-     * side's edge page, and force-refreshed by a pull - a pull is told apart by its trigger count, so the
-     * date changes that follow a pull do not ask again.
+     * Called once, before the poll loop, and never from inside it: a poll tick costs its one week request and
+     * must never call [ScoresRepository.nflWeekWindow]. The window is loaded for the week of today plus/minus
+     * one week when NFL is shown, extended by one week on a side when the selection reaches that side's edge
+     * page, and force-refreshed by a pull - a pull is told apart by its trigger count, so the date changes
+     * that follow a pull do not ask again. The force fetch already read the selected week, so the poll that
+     * follows it loads that week cache-aware rather than asking for it twice ([nflForceWindowPending]).
      *
-     * The anchor a switch or a first landing asks for is applied only here, and only while no date has been
-     * picked since the switch (or since launch): a pick made while the index was still on its way is never
-     * overridden when the index arrives.
+     * The anchor a switch or a first landing asks for is the current week - the one whose range contains now,
+     * or the next one when now falls between weeks, so Monday night and Tuesday show the week just played and
+     * Wednesday the coming one - applied only here, and only while no date has been picked since the switch
+     * (or since launch): a pick made while the window was still on its way is never overridden when it arrives.
+     * After the last indexed week there is no current week, and the anchor is the last page held instead.
      */
-    private suspend fun prepareNflIndex(request: Request): Boolean {
+    private suspend fun prepareNflWeeks(request: Request): Boolean {
         val repository = repositoryFor(League.NFL)
         if (request.trigger.force && request.trigger.count != nflForceRefreshSeen) {
             nflForceRefreshSeen = request.trigger.count
             val refreshed =
-                repository.gameDaysAroundWeekOf(
+                repository.nflWeekWindow(
                     request.today,
                     weeksBefore = 1,
                     weeksAfter = 1,
                     forceRefresh = true,
                 )
-            nflGameDays.value = mergeNflGameDays(nflGameDays.value, refreshed)
-            nflIndexLoaded = true
+            mergeNflWindow(refreshed)
+            nflWeeksLoaded = true
             nflExtensionSidesRequested.clear()
             nflAnchorPending = false
-        } else if (!nflIndexLoaded) {
+            nflForceWindowPending = true
+        } else if (!nflWeeksLoaded) {
             val loaded =
-                repository.gameDaysAroundWeekOf(
+                repository.nflWeekWindow(
                     request.today,
                     weeksBefore = 1,
                     weeksAfter = 1,
                     forceRefresh = false,
                 )
-            nflGameDays.value = mergeNflGameDays(nflGameDays.value, loaded)
-            nflIndexLoaded = true
+            mergeNflWindow(loaded)
+            nflWeeksLoaded = true
             nflExtensionSidesRequested.clear()
             if (nflAnchorPending) {
                 nflAnchorPending = false
                 if (!userPickedDate) {
-                    val target = DateStrip.defaultSelection(nflGameDays.value, request.today)
-                    if (target != selectedDate.value) {
+                    val targetInfo =
+                        (loaded.currentWeekId?.let { id -> nflWeeks.value.firstOrNull { it.id == id } })
+                            ?: nflWeeks.value.lastOrNull()
+                    val target = targetInfo?.let { representativeDate(it, request.today) }
+                    if (target != null && target != selectedDate.value) {
                         selectedDate.value = target
                         return true
                     }
@@ -632,51 +711,154 @@ class ScoresViewModel(
             }
         }
 
-        val index = nflGameDays.value
-        if (index.isEmpty()) return false
-        val selected = request.date
-        if (selected == index.first().date) {
-            val side = "before:${index.first().date}"
+        val weeks = nflWeeks.value
+        if (weeks.isEmpty()) return false
+        val selectedWeek = nflWeekInfoForDate(request.date, weeks) ?: return false
+        if (selectedWeek.id.key == weeks.first().id.key) {
+            val side = "before:${weeks.first().id.key}"
             if (side !in nflExtensionSidesRequested) {
                 val more =
-                    repository.gameDaysAroundWeekOf(
-                        index.first().date,
+                    repository.nflWeekWindow(
+                        representativeDate(weeks.first(), request.date),
                         weeksBefore = 1,
                         weeksAfter = 0,
                         forceRefresh = false,
                     )
                 nflExtensionSidesRequested += side
-                nflGameDays.value = mergeNflGameDays(nflGameDays.value, more)
+                mergeNflWindow(more)
             }
         }
-        val grown = nflGameDays.value
-        if (grown.isNotEmpty() && selected == grown.last().date) {
-            val side = "after:${grown.last().date}"
+        val grown = nflWeeks.value
+        if (grown.isNotEmpty() && selectedWeek.id.key == grown.last().id.key) {
+            val side = "after:${grown.last().id.key}"
             if (side !in nflExtensionSidesRequested) {
                 val more =
-                    repository.gameDaysAroundWeekOf(
-                        grown.last().date,
+                    repository.nflWeekWindow(
+                        representativeDate(grown.last(), request.date),
                         weeksBefore = 0,
                         weeksAfter = 1,
                         forceRefresh = false,
                     )
                 nflExtensionSidesRequested += side
-                nflGameDays.value = mergeNflGameDays(nflGameDays.value, more)
+                mergeNflWindow(more)
             }
         }
         return false
     }
 
-    /** Sparse game days only, newest answer winning a repeated date, in date order. */
-    private fun mergeNflGameDays(
-        current: List<DateIndexEntry>,
-        added: List<DateIndexEntry>,
-    ): List<DateIndexEntry> =
-        (current + added)
-            .filter { it.numberOfGames > 0 }
-            .associateBy { it.date }
-            .values
-            .sortedBy { it.date }
+    /**
+     * One window into the weeks and games held, newest answer winning a repeated week, in calendar order.
+     *
+     * A window fetched to extend an edge still names the current week from the clock, so it refreshes
+     * [nflCurrentWeekId] the same way the first window does; only a window with no current week leaves it.
+     */
+    private fun mergeNflWindow(window: NflWeekWindow) {
+        window.currentWeekId?.let { nflCurrentWeekId = it.key }
+        // Past the last indexed week there is no current week, so the last games are the landing - the same
+        // off-season window a dark hockey day states, derived here from the last game day the weeks hold.
+        if (window.currentWeekId == null && window.weeks.isNotEmpty()) {
+            val lastGameDate =
+                window.weeks
+                    .flatMap { it.gameDays }
+                    .map { it.date }
+                    .maxOrNull()
+            if (lastGameDate != null) {
+                offSeason.update { seasons ->
+                    seasons +
+                        (
+                            League.NFL to
+                                OffSeasonUi(
+                                    lastGameDate = lastGameDate,
+                                    nextGameDate = null,
+                                    seasonLabel = seasonLabel(lastGameDate, League.NFL),
+                                    openingNight = null,
+                                )
+                        )
+                }
+            }
+        }
+        val byId = (nflWeeks.value + window.weeks).associateBy { it.id.key }
+        nflWeeks.value =
+            byId.values.sortedWith(
+                compareBy<NflWeekInfo> { it.startDate ?: "9999-99-99" }
+                    .thenBy { it.id.seasonType }
+                    .thenBy { it.id.week },
+            )
+        nflWeekGames.value = nflWeekGames.value + window.gamesByWeekId
+    }
+
+    /**
+     * The week a date selects, among the weeks held.
+     *
+     * Adjacent ranges share the Wednesday between them (one ends at 02:59 Eastern, the next starts at 03:00),
+     * so a Wednesday belongs to both stated ranges and to the later one, which is the week that has started.
+     * A date before the first week selects the first, and a date after the last selects the last: there is no
+     * week beyond either end to select.
+     */
+    private fun nflWeekInfoForDate(
+        date: String,
+        weeks: List<NflWeekInfo>,
+    ): NflWeekInfo? {
+        if (weeks.isEmpty()) return null
+        val containing = weeks.filter { it.contains(date) }
+        if (containing.isNotEmpty()) return containing.last()
+        return weeks.firstOrNull { info -> info.startDate?.let { date < it } == true } ?: weeks.lastOrNull()
+    }
+
+    /** A date inside [info] to hold as the selection: its range's first day, else its first game day, else the fallback. */
+    private fun representativeDate(
+        info: NflWeekInfo,
+        fallback: String,
+    ): String = info.startDate ?: info.gameDays.firstOrNull()?.date ?: fallback
+
+    /**
+     * One week's load as the day carrier the poll loop already speaks: the week's games, with the previous and
+     * next game days of the weeks around it, which is all the off-season rule reads from a day.
+     *
+     * The games are also folded into [nflWeekGames], so the page the poll just read is the page a neighbor
+     * draws from the window, whichever arrived last. No dated request is made on this path.
+     */
+    private suspend fun loadNflWeekAsDay(
+        request: Request,
+        force: Boolean,
+        repository: ScoresRepository,
+    ): Loadable<ScoreDay> {
+        val weeks = nflWeeks.value
+        val info = nflWeekInfoForDate(request.date, weeks) ?: return Loadable(null, Freshness.Missing, null)
+        val loaded =
+            repository.loadNflWeek(
+                weekId = info.id,
+                today = request.today,
+                weekStart = info.startDate,
+                weekEnd = info.endDate,
+                forceRefresh = force,
+            )
+        val page = loaded.data
+        if (page != null) {
+            nflWeekGames.update { held -> held + (info.id.key to page.games) }
+        }
+        val gameDays =
+            weeks
+                .flatMap { it.gameDays }
+                .map { it.date }
+                .distinct()
+                .sorted()
+        val start = info.startDate ?: gameDays.firstOrNull { it >= request.date } ?: request.date
+        val end = info.endDate ?: gameDays.lastOrNull { it <= request.date } ?: request.date
+        val day =
+            page?.let {
+                ScoreDay(
+                    date = request.date,
+                    games = it.games,
+                    dateIndex = emptyList(),
+                    droppedCount = it.droppedCount,
+                    previousGameDate = gameDays.lastOrNull { date -> date < start },
+                    nextGameDate = gameDays.firstOrNull { date -> date > end },
+                    week = info.id.week,
+                )
+            }
+        return Loadable(day, loaded.freshness, loaded.error)
+    }
 
     private fun pollDay(request: Request): Flow<DayLoad> =
         flow {
@@ -693,7 +875,7 @@ class ScoresViewModel(
                 resolvedLeagues.remove(request.league)
                 if (request.league == League.NFL) {
                     nflAnchorPending = true
-                    nflIndexLoaded = false
+                    nflWeeksLoaded = false
                     nflExtensionSidesRequested.clear()
                 }
                 if (selectedDate.value != request.today) {
@@ -701,7 +883,13 @@ class ScoresViewModel(
                     return@flow
                 }
             }
-            if (request.league == League.NFL && prepareNflIndex(request)) return@flow
+            if (request.league == League.NFL && prepareNflWeeks(request)) return@flow
+            val nflWeekId =
+                if (request.league == League.NFL) {
+                    nflWeekInfoForDate(request.date, nflWeeks.value)?.id?.key
+                } else {
+                    null
+                }
             var value: Loadable<ScoreDay> =
                 retained?.takeIf { it.date == request.date && it.league == request.league }?.value
                     ?: Loadable(null, Freshness.Missing, null)
@@ -718,18 +906,48 @@ class ScoresViewModel(
             var forceNext = request.trigger.force
             while (currentCoroutineContext().isActive) {
                 if (announceProgress) {
-                    emit(DayLoad(request.date, request.today, value, refreshing = true, league = request.league))
+                    emit(
+                        DayLoad(
+                            request.date,
+                            request.today,
+                            value,
+                            refreshing = true,
+                            league = request.league,
+                            weekId = nflWeekId,
+                        ),
+                    )
                 }
-                // Always load first on resubscription; loadDay checks FreshnessPolicy itself.
+                // Always load first on resubscription; the repository checks its own freshness itself.
+                // Football loads its week - one week request per tick and no dated one - and a pull whose
+                // window was just force-fetched by [prepareNflWeeks] reads that copy rather than asking twice.
                 value =
-                    if (forceNext) {
-                        forceNext = false
-                        repository.refreshDay(request.date, request.today)
-                    } else {
-                        repository.loadDay(request.date, request.today)
+                    when {
+                        request.league == League.NFL -> {
+                            val forceWeek = forceNext && !nflForceWindowPending
+                            forceNext = false
+                            nflForceWindowPending = false
+                            loadNflWeekAsDay(request, forceWeek, repository)
+                        }
+
+                        forceNext -> {
+                            forceNext = false
+                            repository.refreshDay(request.date, request.today)
+                        }
+
+                        else -> {
+                            repository.loadDay(request.date, request.today)
+                        }
                     }
                 if (applyOffSeasonDefault(request, value.data)) return@flow
-                val loaded = DayLoad(request.date, request.today, value, refreshing = false, league = request.league)
+                val loaded =
+                    DayLoad(
+                        request.date,
+                        request.today,
+                        value,
+                        refreshing = false,
+                        league = request.league,
+                        weekId = nflWeekId,
+                    )
                 retained = loaded
                 schedulePrefetch(request.league, request.date, request.today, hasSlate = value.data != null)
                 emit(loaded)
@@ -751,9 +969,17 @@ class ScoresViewModel(
                         if (retryAfter != null && retryAfter > backoff) retryAfter else backoff
                     } else {
                         failedAttempts = 0
+                        // The current week is today's slate however its representative date reads: a week
+                        // that started Thursday is still today on Tuesday, and its late games still poll.
+                        val viewingDate =
+                            if (request.league == League.NFL && nflWeekId != null && nflWeekId == nflCurrentWeekId) {
+                                request.today
+                            } else {
+                                request.date
+                            }
                         PollPolicy.nextDelay(
                             now,
-                            request.date,
+                            viewingDate,
                             LeagueCalendar.leagueDay(now, deviceZone),
                             value.data?.games.orEmpty(),
                             LeagueTiming.of(request.league),
@@ -815,6 +1041,8 @@ class ScoresViewModel(
         val value: Loadable<ScoreDay>,
         val refreshing: Boolean,
         val league: League,
+        /** The NFL week this load read, named by its key; null for hockey, whose loads are days. */
+        val weekId: String? = null,
     )
 
     /** Two leagues share dates, so a remembered day is named by its league as well as its date. */
