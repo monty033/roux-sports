@@ -40,15 +40,19 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import net.montycasa.roux.R
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.League
+import net.montycasa.roux.domain.model.NflWeekInfo
 import net.montycasa.roux.domain.policy.DateStrip
 import net.montycasa.roux.domain.policy.DateStripItem
 import net.montycasa.roux.domain.policy.FavoritesHint
+import net.montycasa.roux.domain.policy.NflWeekGrouping
 import net.montycasa.roux.ui.common.RetryButton
 import net.montycasa.roux.ui.common.StaleBanner
 import net.montycasa.roux.ui.nav.NavSwipe
@@ -87,6 +91,7 @@ fun ScoresScreen(
         remember(locale) {
             DateTimeFormatter.ofPattern("EEE, MMM d", locale).withZone(ZoneId.of("America/Toronto"))
         }
+    val weekDayFormatter = remember(locale) { DateTimeFormatter.ofPattern("EEEE, MMM d", locale) }
     // A fact about the *selected* day. Every page used to read it, so a neighbour whose games were already cached
     // swapped them for "Loading scores..." the instant the selection moved - two frames of an empty page in the
     // recording. The copy is decided per page below, where "does this page have anything to draw" is known.
@@ -103,17 +108,32 @@ fun ScoresScreen(
             !atOpeningNight &&
             state.favoritesHint != FavoritesHint.NoFavouriteGames
     val emptyDate = !missing && state.rows.isEmpty() && state.favoritesHint != FavoritesHint.NoFavouriteGames
-    // Football swipes between its own game days: the index it is handed is already sparse, and every
-    // control on this screen reads that same index. Hockey keeps its dense window exactly as it was.
+    // Football swipes between weeks: one page per ESPN week, and every control on this screen reads that
+    // same week list. Hockey keeps its dense day window exactly as it was. A football selection stays a
+    // date inside its week; the week it selects is the later held week whose range contains that date,
+    // the two ranges that share a Wednesday being told apart by the one that has started.
     val football = state.selectedLeagueId == League.NFL.id
+    val selectedWeekInfo: NflWeekInfo? =
+        if (football) {
+            state.nflWeeks.firstOrNull { it.id.key == state.selectedWeekId }
+                ?: state.nflWeeks.filter { it.contains(state.selectedDate) }.lastOrNull()
+        } else {
+            null
+        }
+    val selectedPage = if (football) selectedWeekInfo?.id?.key ?: state.selectedWeekId ?: state.selectedDate else state.selectedDate
+    val nextWeekInfo: NflWeekInfo? =
+        if (football && selectedWeekInfo != null) {
+            val at = state.nflWeeks.indexOf(selectedWeekInfo)
+            state.nflWeeks.drop(at + 1).firstOrNull { it.numberOfGames > 0 }
+        } else {
+            null
+        }
     val nextDate =
         if (emptyDate && !emptyDark && offSeason == null) {
             if (football) {
-                // A sparse index holds the selected game day itself, so the next games are the first
-                // game day strictly after it; hockey keeps nextGameDate's at-or-after rule.
-                state.dateIndex
-                    .filter { it.numberOfGames > 0 && it.date > state.selectedDate }
-                    .minOfOrNull { it.date }
+                // The next games are the first game day of the next week that holds any, which is the
+                // date the button names; selecting it lands on that week.
+                nextWeekInfo?.gameDays?.firstOrNull { it.numberOfGames > 0 }?.date
             } else {
                 DateStrip.nextGameDate(state.dateIndex, state.selectedDate)
             }
@@ -126,23 +146,23 @@ fun ScoresScreen(
     // themselves, so its arrows step game day to game day instead of landing on empty days; a day the
     // viewer picked off the calendar is held in the list so the arrows stay positioned on it.
     val dates =
-        remember(state.selectedLeagueId, state.dateIndex, state.selectedDate) {
-            if (football) {
-                val gameDays =
-                    state.dateIndex
-                        .filter { it.numberOfGames > 0 }
-                        .distinctBy { it.date }
-                        .sortedBy { it.date }
-                        .map { DateStripItem(it.date, it.numberOfGames) }
-                if (gameDays.any { it.date == state.selectedDate } || gameDays.isEmpty()) {
-                    gameDays.ifEmpty { DateStrip.items(state.dateIndex, state.selectedDate) }
-                } else {
-                    (gameDays + DateStripItem(state.selectedDate, 0)).sortedBy { it.date }
-                }
+        remember(state.selectedLeagueId, state.dateIndex, state.selectedDate, state.nflWeeks) {
+            if (football && state.nflWeeks.isNotEmpty()) {
+                // The shelf holds weeks: one chip per held week, stepped by its arrows week to week.
+                state.nflWeeks.map { DateStripItem(it.id.key, it.numberOfGames) }
+            } else if (football) {
+                DateStrip.items(state.dateIndex, state.selectedDate)
             } else {
                 DateStrip.items(state.dateIndex, state.selectedDate)
             }
         }
+    // The week a calendar date selects, for the calendar below: the later held week whose range contains
+    // it, the first week starting after it, or the last held week when every range is past.
+    val weekForPickedDate: (String) -> NflWeekInfo? = { picked ->
+        state.nflWeeks.filter { it.contains(picked) }.lastOrNull()
+            ?: state.nflWeeks.firstOrNull { info -> info.startDate?.let { picked < it } == true }
+            ?: state.nflWeeks.lastOrNull()
+    }
 
     var calendarOpen by rememberSaveable { mutableStateOf(false) }
     Box(modifier.fillMaxSize()) {
@@ -152,11 +172,11 @@ fun ScoresScreen(
             // and the list keep their own gestures: children claim their drags before this sees them.
             val dateOrder =
                 if (football) {
-                    state.dateIndex
-                        .filter { it.numberOfGames > 0 }
-                        .map { it.date }
+                    // Weeks in calendar order, which is the order held here - week keys do not sort.
+                    state.nflWeeks
+                        .map { it.id.key }
                         .distinct()
-                        .sorted()
+                        .ifEmpty { listOf(selectedPage) }
                 } else {
                     state.dateIndex.map { it.date }.distinct()
                 }
@@ -177,8 +197,8 @@ fun ScoresScreen(
             // switches, so a football page list can never keep showing hockey's days (or the reverse) under the
             // new league's selection.
             val pages = remember(state.selectedLeagueId) { mutableStateListOf<String>() }
-            LaunchedEffect(state.selectedDate, dateOrder) {
-                val selected = state.selectedDate
+            LaunchedEffect(selectedPage, dateOrder) {
+                val selected = selectedPage
                 when {
                     pages.isEmpty() -> {
                         pages.addAll(dateOrder.ifEmpty { listOf(selected) })
@@ -196,9 +216,18 @@ fun ScoresScreen(
                     // it grows only at the far end, exactly as it always has.
                     else -> {
                         if (football) {
-                            val front = dateOrder.filter { it < pages.first() && it !in pages }.sorted()
-                            if (front.isNotEmpty()) pages.addAll(0, front)
-                            dateOrder.filter { it > pages.last() && it !in pages }.forEach { pages.add(it) }
+                            // Weeks prepend in calendar order, which their keys do not sort in: what now
+                            // sits before the first page in the order is the front, and what sits after
+                            // the last is the far end.
+                            val firstAt = dateOrder.indexOf(pages.first())
+                            val lastAt = dateOrder.indexOf(pages.last())
+                            if (firstAt > 0) {
+                                val front = dateOrder.subList(0, firstAt).filter { it !in pages }
+                                if (front.isNotEmpty()) pages.addAll(0, front)
+                            }
+                            if (lastAt >= 0) {
+                                dateOrder.drop(lastAt + 1).filter { it !in pages }.forEach { pages.add(it) }
+                            }
                         } else {
                             dateOrder.filter { it > pages.last() }.forEach { pages.add(it) }
                         }
@@ -208,7 +237,7 @@ fun ScoresScreen(
             }
             val dayPager =
                 key(state.selectedLeagueId) {
-                    rememberPagerState(initialPage = pages.indexOf(state.selectedDate).coerceAtLeast(0)) { pages.size }
+                    rememberPagerState(initialPage = pages.indexOf(selectedPage).coerceAtLeast(0)) { pages.size }
                 }
             // Chips move the pager; a drag moves the selection. The remembered page is what keeps those two apart: only a
             // settle at a page we did not scroll to ourselves is a user gesture, and only that may change the day. Without
@@ -217,8 +246,8 @@ fun ScoresScreen(
             // A plain holder, not snapshot state: these effects only read it, and making it observable would recompose
             // the whole screen every time the pager settles.
             val syncedPage = remember(state.selectedLeagueId) { intArrayOf(-1) }
-            LaunchedEffect(state.selectedDate, pages.size) {
-                val target = pages.indexOf(state.selectedDate)
+            LaunchedEffect(selectedPage, pages.size) {
+                val target = pages.indexOf(selectedPage)
                 if (football) {
                     if (target >= 0) {
                         // Record the destination before scrolling: this effect is what moves the pager to the
@@ -242,7 +271,7 @@ fun ScoresScreen(
                 }
             }
             val stepDate: (Int) -> Unit = { by ->
-                val at = dateOrder.indexOf(state.selectedDate)
+                val at = dateOrder.indexOf(selectedPage)
                 if (at >= 0) dateOrder.getOrNull(at + by)?.let(onSelectDate)
             }
             Column(
@@ -276,35 +305,74 @@ fun ScoresScreen(
                     // A row list with no day recorded on it can only belong to the day being shown; once a day is
                     // named, only that day may use it.
                     val rowsAreThisPage =
-                        state.loadedDate == pageDate || (state.loadedDate == null && pageDate == state.selectedDate)
-                    // Whatever the state hands this page, fall back to the day's known rows rather than draw nothing: a
+                        if (football) {
+                            pageDate == state.loadedWeekId ||
+                                (state.loadedWeekId == null && pageDate == selectedPage)
+                        } else {
+                            state.loadedDate == pageDate || (state.loadedDate == null && pageDate == state.selectedDate)
+                        }
+                    // Whatever the state hands this page, fall back to the page's known rows rather than draw nothing: a
                     // page that renders empty for one frame is the flicker, and rows we already have are always better
-                    // than a gap while the same day is being fetched again.
+                    // than a gap while the same page is being fetched again. Football's known rows are its week's.
+                    val pageInfo =
+                        if (football) state.nflWeeks.firstOrNull { it.id.key == pageDate } else null
                     val pageRows =
                         (if (rowsAreThisPage) state.rows else emptyList()).ifEmpty {
-                            state.rowsByDate[pageDate].orEmpty()
+                            if (football) state.rowsByWeek[pageDate].orEmpty() else state.rowsByDate[pageDate].orEmpty()
                         }
                     // The empty-day banner is decided per page, from that page's own date and rows: the selected
                     // day's verdict must not be drawn over a neighbour's games while the pager is moving.
                     val pageKnownEmpty =
                         pageRows.isEmpty() &&
-                            ((rowsAreThisPage && !missing) || (pageDate != null && state.rowsByDate.containsKey(pageDate)))
+                            if (football) {
+                                (rowsAreThisPage && !missing) || state.rowsByWeek.containsKey(pageDate)
+                            } else {
+                                (rowsAreThisPage && !missing) ||
+                                    (pageDate != null && state.rowsByDate.containsKey(pageDate))
+                            }
                     // The card is this page's own when the page is the last games, opening night, or a known dark
                     // day between them: OffSeasonUi carries those bounds, so the page needs no new state to tell.
+                    // A week page is those days when its own range holds them.
                     val pageDark =
-                        offSeason != null &&
-                            pageKnownEmpty &&
-                            pageDate != null &&
-                            pageDate > offSeason.lastGameDate &&
-                            (offSeason.nextGameDate == null || pageDate < offSeason.nextGameDate)
+                        if (football) {
+                            offSeason != null &&
+                                pageKnownEmpty &&
+                                pageInfo != null &&
+                                (pageInfo.startDate ?: "") > offSeason.lastGameDate &&
+                                (offSeason.nextGameDate == null || (pageInfo.startDate ?: "") < offSeason.nextGameDate)
+                        } else {
+                            offSeason != null &&
+                                pageKnownEmpty &&
+                                pageDate != null &&
+                                pageDate > offSeason.lastGameDate &&
+                                (offSeason.nextGameDate == null || pageDate < offSeason.nextGameDate)
+                        }
                     val pageOffSeason =
                         offSeason?.takeIf { season ->
-                            pageDark || pageDate == season.lastGameDate || pageDate == season.openingNight?.date
+                            if (football) {
+                                pageInfo != null &&
+                                    (
+                                        pageDark ||
+                                            pageInfo.contains(season.lastGameDate) ||
+                                            (season.openingNight?.let { pageInfo.contains(it.date) } == true)
+                                    )
+                            } else {
+                                pageDark || pageDate == season.lastGameDate || pageDate == season.openingNight?.date
+                            }
                         }
                     // PickTeams is the same on every day - no favourites are picked - so it stays screen-wide.
                     // NoFavouriteGames is this page's own filtered rows, claimed only by a known-empty page
                     // outside the all-games finals window; an unknown neighbor claims nothing.
-                    val pageAllGames = offSeason != null && (pageDark || pageDate == offSeason.lastGameDate)
+                    val pageAllGames =
+                        offSeason != null &&
+                            (
+                                pageDark ||
+                                    if (football) {
+                                        pageInfo?.contains(offSeason.lastGameDate) == true
+                                    } else {
+                                        pageDate == offSeason.lastGameDate
+                                    }
+                            )
                     val pageFavoritesHint =
                         when (state.favoritesHint) {
                             FavoritesHint.PickTeams -> {
@@ -320,18 +388,32 @@ fun ScoresScreen(
                             }
                         }
                     val pageEmptyDark =
-                        offSeason != null &&
-                            pageKnownEmpty &&
-                            pageDate != offSeason.lastGameDate &&
-                            pageDate != offSeason.openingNight?.date &&
-                            pageFavoritesHint != FavoritesHint.NoFavouriteGames
+                        if (football) {
+                            offSeason != null &&
+                                pageKnownEmpty &&
+                                pageInfo != null &&
+                                !pageInfo.contains(offSeason.lastGameDate) &&
+                                (offSeason.openingNight?.let { !pageInfo.contains(it.date) } != false) &&
+                                pageFavoritesHint != FavoritesHint.NoFavouriteGames
+                        } else {
+                            offSeason != null &&
+                                pageKnownEmpty &&
+                                pageDate != offSeason.lastGameDate &&
+                                pageDate != offSeason.openingNight?.date &&
+                                pageFavoritesHint != FavoritesHint.NoFavouriteGames
+                        }
                     val pageEmptyDate = pageKnownEmpty && pageFavoritesHint != FavoritesHint.NoFavouriteGames
-                    val pageDateLabel = pageDate?.let { LocalDate.parse(it).format(formatter) }.orEmpty()
+                    val pageDateLabel =
+                        if (football) "" else pageDate?.let { LocalDate.parse(it).format(formatter) }.orEmpty()
                     // The indicator belongs to the page you are looking at, and only while that same day is being
                     // refreshed. A neighbour page loading in the background used to paint a spinner on whatever page
                     // happened to be on screen - that flash just after the settle is precisely this, not a layout jump.
                     val refreshingThisPage =
-                        state.isRefreshing && pageDate == state.selectedDate && state.loadedDate == pageDate
+                        if (football) {
+                            state.isRefreshing && pageDate == selectedPage && state.loadedWeekId == pageDate
+                        } else {
+                            state.isRefreshing && pageDate == state.selectedDate && state.loadedDate == pageDate
+                        }
                     PullToRefreshBox(
                         isRefreshing = refreshingThisPage,
                         onRefresh = onRefresh,
@@ -384,7 +466,18 @@ fun ScoresScreen(
                                             )
                                         }
                                     }
-                                    if (pageEmptyDark) {
+                                    if (football && pageEmptyDate) {
+                                        item {
+                                            Text(
+                                                stringResource(R.string.scores_no_games_this_week),
+                                                modifier =
+                                                    Modifier
+                                                        .padding(Reach.EDGE_INSET_DP.dp)
+                                                        .testTag("scores.emptyWeek"),
+                                                style = MaterialTheme.typography.titleMedium,
+                                            )
+                                        }
+                                    } else if (pageEmptyDark) {
                                         item {
                                             Text(
                                                 offSeasonNextLabel?.let {
@@ -406,23 +499,58 @@ fun ScoresScreen(
                                             )
                                         }
                                     }
-                                    items(pageRows, key = { it.id.value }) { game ->
-                                        val rowModifier =
-                                            Modifier
-                                                .padding(horizontal = CARD_SIDE_PADDING)
-                                                .testTag("scores.game.${game.id.value}")
-                                        GameRow(
-                                            game,
-                                            narrow = narrow,
-                                            cardWidth = cardWidth,
-                                            // The accent follows the favourite teams themselves, not the
-                                            // row's place in the list: the order also depends on whether a
-                                            // game is live or finished, so position says nothing.
-                                            favourite = game.isFavourite(state.favouriteTeams),
-                                            // Every row opens its own league's game page: the route carries the
-                                            // league, so a football row can no longer land on hockey's page.
-                                            modifier = rowModifier.clickable { onGameClick(game) },
-                                        )
+                                    if (football) {
+                                        // One page per week, grouped under its Eastern days: Thursday's games
+                                        // under Thursday, then Sunday's, then Monday's, each day in the order
+                                        // a day's rows take. The heading is a heading, so a reader with
+                                        // TalkBack hears the day before its games.
+                                        NflWeekGrouping.group(pageRows, state.favouriteTeams).forEach { group ->
+                                            if (group.date.isNotEmpty()) {
+                                                item(key = "heading-${group.date}") {
+                                                    Text(
+                                                        LocalDate.parse(group.date).format(weekDayFormatter),
+                                                        modifier =
+                                                            Modifier
+                                                                .padding(horizontal = CARD_SIDE_PADDING, vertical = 8.dp)
+                                                                .testTag("scores.weekDay.${group.date}")
+                                                                .semantics { heading() },
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                    )
+                                                }
+                                            }
+                                            items(group.games, key = { it.id.value }) { game ->
+                                                val rowModifier =
+                                                    Modifier
+                                                        .padding(horizontal = CARD_SIDE_PADDING)
+                                                        .testTag("scores.game.${game.id.value}")
+                                                GameRow(
+                                                    game,
+                                                    narrow = narrow,
+                                                    cardWidth = cardWidth,
+                                                    favourite = game.isFavourite(state.favouriteTeams),
+                                                    modifier = rowModifier.clickable { onGameClick(game) },
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        items(pageRows, key = { it.id.value }) { game ->
+                                            val rowModifier =
+                                                Modifier
+                                                    .padding(horizontal = CARD_SIDE_PADDING)
+                                                    .testTag("scores.game.${game.id.value}")
+                                            GameRow(
+                                                game,
+                                                narrow = narrow,
+                                                cardWidth = cardWidth,
+                                                // The accent follows the favourite teams themselves, not the
+                                                // row's place in the list: the order also depends on whether a
+                                                // game is live or finished, so position says nothing.
+                                                favourite = game.isFavourite(state.favouriteTeams),
+                                                // Every row opens its own league's game page: the route carries the
+                                                // league, so a football row can no longer land on hockey's page.
+                                                modifier = rowModifier.clickable { onGameClick(game) },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -457,7 +585,13 @@ fun ScoresScreen(
                     }
                     // Recovery takes priority over date navigation so a dead screen has one clear exit.
                     val lastGameDate = offSeason?.lastGameDate
-                    val showLastGames = lastGameDate != null && state.selectedDate != lastGameDate
+                    val showLastGames =
+                        lastGameDate != null &&
+                            if (football) {
+                                selectedWeekInfo?.contains(lastGameDate) != true
+                            } else {
+                                state.selectedDate != lastGameDate
+                            }
                     if (showLastGames && stale == null && state.error == null) {
                         Button(
                             onClick = { onSelectDate(lastGameDate) },
@@ -471,7 +605,7 @@ fun ScoresScreen(
                         }
                     } else if (nextDate != null && stale == null && state.error == null) {
                         Button(
-                            onClick = { onSelectDate(nextDate) },
+                            onClick = { onSelectDate(if (football) nextWeekInfo?.id?.key ?: nextDate else nextDate) },
                             modifier =
                                 Modifier
                                     .fillMaxWidth()
@@ -486,16 +620,26 @@ fun ScoresScreen(
                 // The shell lifts the modal over its tabs; a standalone screen keeps the same overlay here.
                 DateShelf(
                     dates,
-                    state.selectedDate,
+                    if (football) selectedPage else state.selectedDate,
                     state.today,
                     onSelectDate,
                     onOpenCalendar ?: { calendarOpen = true },
                     week = state.week,
+                    weekLabel = if (football) selectedWeekInfo?.label else null,
                 )
             }
         }
         if (calendarOpen) {
-            CalendarMonthSheet(state.selectedDate, state.today, state.dateIndex, onSelectDate, { calendarOpen = false })
+            // Football's calendar still speaks dates - its dots are game days - and a pick lands on the week
+            // containing it. The shell's own calendar reaches the view model with a date and is translated
+            // there the same way, so both land on the same week.
+            CalendarMonthSheet(
+                if (football) selectedWeekInfo?.startDate ?: state.selectedDate else state.selectedDate,
+                state.today,
+                state.dateIndex,
+                { picked -> onSelectDate(if (football) weekForPickedDate(picked)?.id?.key ?: picked else picked) },
+                { calendarOpen = false },
+            )
         }
     }
 }

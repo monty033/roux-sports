@@ -6,6 +6,7 @@
     <string name="calendar_today">TODAY</string>
     <string name="calendar_dismiss">Close calendar</string>
     <string name="scores_empty_date">No games on %1$s</string>
+    <string name="scores_no_games_this_week">No games this week</string>
     <string name="scores_offseason_card">Off-season · Last games of %1$s · Next games %2$s</string>
     <string name="scores_offseason_card_no_next">Off-season · Last games of %1$s</string>
     <string name="scores_offseason_opening">Off-season · %1$s opens %2$s</string>

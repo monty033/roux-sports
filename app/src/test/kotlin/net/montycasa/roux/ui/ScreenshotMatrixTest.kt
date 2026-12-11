@@ -28,6 +28,7 @@ import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.model.NflConference
+import net.montycasa.roux.domain.model.NflWeekId
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.policy.ScoresOrdering
 import net.montycasa.roux.ui.common.LocalLeagueCrestArtwork
@@ -404,6 +405,37 @@ class ScreenshotMatrixTest {
     }
 
     /**
+     * One football week page in both themes, drawn from the real week adapter: every game of Week 12 under
+     * its Eastern day headings, Thanksgiving Thursday first. Additive goldens only - the day states above
+     * keep theirs, drawn as hockey draws its days.
+     */
+    @Test
+    fun footballWeekPageInBothThemes() {
+        val state = footballWeekState()
+        assertEquals("2-12", state.selectedWeekId)
+        assertEquals(16, state.rows.size)
+        assertEquals("Week 12", state.nflWeeks.single().label)
+
+        val dark = mutableStateOf(false)
+        rule.setContent {
+            RouxTheme(dark = dark.value) {
+                CompositionLocalProvider(LocalLeagueCrestArtwork provides false) {
+                    ScoresScreen(state, {}, {}, {})
+                }
+            }
+        }
+        var captured = 0
+        listOf(false, true).forEach { isDark ->
+            val theme = if (isDark) "dark" else "light"
+            rule.runOnIdle { dark.value = isDark }
+            rule.waitForIdle()
+            rule.onRoot().captureRoboImage("src/test/screenshots/matrix/nfl-week-page-$theme.png")
+            captured++
+        }
+        assertEquals("one golden per theme", 2, captured)
+    }
+
+    /**
      * The football table's states in both themes at 360 dp, the narrowest phone the layout promises: the tables are read
      * through the real repository and adapter, so what is drawn is what the captured feed makes of it. The conference
      * page is the NFC one, whose feed order puts the third and fourth seeds under the eighth and ninth.
@@ -602,6 +634,58 @@ class ScreenshotMatrixTest {
             rule.runOnIdle { dark.value = isDark }
             rule.waitForIdle()
             rule.onRoot().captureRoboImage("src/test/screenshots/matrix/nfl-team-stats-$theme.png")
+        }
+    }
+
+    /** Week 12 as the week page holds it, read through the real repository from the captured fixtures. */
+    private fun footballWeekState(): ScoresUiState {
+        val today = "2026-11-26"
+        val clock =
+            object : Clock {
+                override fun now(): Instant = Instant.parse("${today}T20:00:00Z")
+            }
+        val client =
+            HttpClient(
+                MockEngine { request ->
+                    val params = request.url.parameters
+                    val fixture =
+                        when {
+                            params["seasontype"] == "2" && params["week"] == "12" -> "nfl-scoreboard-week-12.json"
+                            params["seasontype"] != null -> "nfl-scoreboard-week-12.json"
+                            else -> "nfl-scoreboard-week-11.json"
+                        }
+                    respond(nflFixture(fixture), HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
+                },
+            )
+        val cache = ResponseCache(directory = Files.createTempDirectory("nfl-week-matrix").toString().toPath(), clock = clock)
+        val repository = nflScoresRepository(EspnApi(client), cache, clock)
+        return runBlocking {
+            val window = repository.nflWeekWindow(today, weeksBefore = 0, weeksAfter = 0)
+            val info = window.weeks.single()
+            val loaded =
+                repository.loadNflWeek(
+                    weekId = NflWeekId(2, 12),
+                    today = today,
+                    weekStart = info.startDate,
+                    weekEnd = info.endDate,
+                )
+            val games = loaded.data?.games.orEmpty()
+            ScoresUiState(
+                selectedDate = info.startDate ?: today,
+                today = today,
+                rows = ScoresOrdering.order(games),
+                freshness = loaded.freshness,
+                error = loaded.error,
+                loadedDate = info.startDate,
+                dateIndex = info.gameDays,
+                week = 12,
+                favouritesOnly = false,
+                selectedLeagueId = "nfl",
+                selectedWeekId = info.id.key,
+                loadedWeekId = info.id.key,
+                nflWeeks = window.weeks,
+                rowsByWeek = mapOf(info.id.key to ScoresOrdering.order(games)),
+            )
         }
     }
 

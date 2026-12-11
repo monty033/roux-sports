@@ -496,6 +496,25 @@ D3. Authorize the logo/headshot host (expected `a.espncdn.com`) — recommend ye
 D4. Second host for a user-visible feature, plus README/About/F-Droid disclosure of an unofficial source — recommend yes, disclosed in About and README.
 D5. Football alerts: score alerts per scoring play, halftime only (not every quarter break), final — recommend exactly that.
 D6. Scores navigation stays per day with a "Week N" label, skipping non-game days — recommend yes over a week picker.
+
+**D6 replaced by weekly pages (Patrick, 2026-12-10).** Football no longer pages by game day. The five
+decisions that replaced it:
+
+1. **One page per ESPN week**, holding all of that week's games sorted by date; swiping moves week to
+   week. Hockey is unchanged and keeps its day pages.
+2. **Day headings inside the page** ("Thursday, Dec 10", then that day's games, and so on). A game's day
+   is its kickoff in `America/New_York`, the same rule the week index uses, and within a day the rows
+   keep the day view's order (live, favorites, kickoff). Headings carry heading semantics.
+3. **The app opens on ESPN's current week**: the calendar week whose range contains now, or the next one
+   when between weeks. Monday night and Tuesday therefore show the week just played; from Wednesday the
+   coming week. Opening on NFL and switching from hockey both land there; switching back to hockey is
+   hockey's normal landing.
+4. **The date strip and calendar show weeks on NFL.** The strip's chips are weeks, labelled with the
+   calendar's own label ("Week 14", "Wild Card"); the shelf arrows step week to week, and picking a date
+   in the calendar jumps to the week containing it. The calendar's dots stay on game days.
+5. **Live updates refresh the whole week**: while the shown week has a live game, the screen polls that
+   week's scoreboard at the live cadence - one week request per check and nothing else. Notifications
+   and game watches keep their dated requests, unchanged.
 D7. Team-page league rankings: standings-derived only (one request) vs 32-request full rankings — recommend standings-derived.
 D8. Drives section in game detail — recommend build it, after scoring/stats/leaders.
 D9. Rename existing British-spelled identifiers to American in a separate PR — recommend no for now; new code American, persisted keys never renamed.

@@ -53,9 +53,11 @@ fun DateStripBar(
     modifier: Modifier = Modifier,
     onOpenCalendar: () -> Unit = {},
     week: Int? = null,
+    selectedWeekLabel: String? = null,
 ) {
     val locale = LocalConfiguration.current.locales[0]
-    val date = LocalDate.parse(selectedDate)
+    // Football's selection is a week key, not a date: its label is the calendar's own, and no date is read.
+    val date = runCatching { LocalDate.parse(selectedDate) }.getOrNull()
     val index = items.indexOfFirst { it.date == selectedDate }
     val style = dateTextStyle(12)
     val measurer = rememberTextMeasurer()
@@ -73,7 +75,10 @@ fun DateStripBar(
                     ).testTag("scores.previous")
                     .primaryControl("scores.previous", frequent = true),
         ) {
-            Icon(outlineGlyph("Previous day", "M15,5 L8,12 L15,19"), "Previous day")
+            Icon(
+                outlineGlyph(if (selectedWeekLabel != null) "Previous week" else "Previous day", "M15,5 L8,12 L15,19"),
+                if (selectedWeekLabel != null) "Previous week" else "Previous day",
+            )
         }
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             BoxWithConstraints(
@@ -87,34 +92,47 @@ fun DateStripBar(
                     .padding(horizontal = 8.dp)
                     .testTag("scores.dateLabel")
                     .semantics(mergeDescendants = true) {
-                        contentDescription = "Change date, " +
-                            (weekLabel?.let { "$it, " } ?: "") +
-                            if (selectedDate == today) {
-                                "$todayLabel, ${date.format(DateTimeFormatter.ofPattern("MMM d", locale))}"
-                            } else {
-                                date.format(DateTimeFormatter.ofPattern("EEE, MMM d", locale))
-                            }
-                        stateDescription =
-                            date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale))
+                        if (selectedWeekLabel != null) {
+                            contentDescription = "Change date, $selectedWeekLabel"
+                            stateDescription = selectedWeekLabel
+                        } else {
+                            contentDescription = "Change date, " +
+                                (weekLabel?.let { "$it, " } ?: "") +
+                                if (selectedDate == today) {
+                                    "$todayLabel, ${date?.format(DateTimeFormatter.ofPattern("MMM d", locale))}"
+                                } else {
+                                    date?.format(DateTimeFormatter.ofPattern("EEE, MMM d", locale))
+                                }
+                            stateDescription =
+                                date?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.FULL).withLocale(locale)) ?: ""
+                        }
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                val monthDay = date.format(DateTimeFormatter.ofPattern("MMM d", locale))
+                val monthDay = date?.format(DateTimeFormatter.ofPattern("MMM d", locale)).orEmpty()
                 val candidates =
                     buildList {
-                        // The football feed numbers its weeks. A week is worth more than a weekday to someone
-                        // deciding which day to open, so it is offered first and dropped only when the pill is too
-                        // narrow to hold it.
-                        if (weekLabel != null) add("$weekLabel · $monthDay")
-                        if (selectedDate ==
-                            today
-                        ) {
-                            add("$todayLabel, $monthDay")
-                            add(todayLabel)
+                        // A football week chip carries the calendar's own label for the week - "Week 14",
+                        // "Wild Card" - and nothing else. Only when the pill is too narrow for a long label
+                        // ("Conference Championship") is it shortened, by an ellipsis at the pill's edge
+                        // below; the full label stays in the content description above.
+                        if (selectedWeekLabel != null) {
+                            add(selectedWeekLabel)
                         } else {
-                            add(date.format(DateTimeFormatter.ofPattern("EEE, MMM d", locale)))
-                            add(monthDay)
-                            add(date.dayOfMonth.toString())
+                            // The football feed numbers its weeks. A week is worth more than a weekday to someone
+                            // deciding which day to open, so it is offered first and dropped only when the pill is too
+                            // narrow to hold it.
+                            if (weekLabel != null) add("$weekLabel · $monthDay")
+                            if (selectedDate ==
+                                today
+                            ) {
+                                add("$todayLabel, $monthDay")
+                                add(todayLabel)
+                            } else if (date != null) {
+                                add(date.format(DateTimeFormatter.ofPattern("EEE, MMM d", locale)))
+                                add(monthDay)
+                                add(date.dayOfMonth.toString())
+                            }
                         }
                     }
                 val width = with(density) { maxWidth.roundToPx() }
@@ -127,7 +145,7 @@ fun DateStripBar(
                     style = style,
                     maxLines = 1,
                     softWrap = false,
-                    overflow = TextOverflow.Visible,
+                    overflow = if (selectedWeekLabel != null) TextOverflow.Ellipsis else TextOverflow.Visible,
                 )
             }
         }
@@ -136,7 +154,10 @@ fun DateStripBar(
             enabled = index >= 0 && index < items.lastIndex,
             modifier = Modifier.size(Reach.PRIMARY_MIN_HEIGHT_DP.dp).testTag("scores.next").primaryControl("scores.next", frequent = true),
         ) {
-            Icon(outlineGlyph("Next day", "M9,5 L16,12 L9,19"), "Next day")
+            Icon(
+                outlineGlyph(if (selectedWeekLabel != null) "Next week" else "Next day", "M9,5 L16,12 L9,19"),
+                if (selectedWeekLabel != null) "Next week" else "Next day",
+            )
         }
     }
 }

@@ -27,6 +27,10 @@ import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.GameId
 import net.montycasa.roux.domain.model.GameState
 import net.montycasa.roux.domain.model.League
+import net.montycasa.roux.domain.model.NflWeekId
+import net.montycasa.roux.domain.model.NflWeekInfo
+import net.montycasa.roux.domain.model.NflWeekPage
+import net.montycasa.roux.domain.model.NflWeekWindow
 import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
@@ -109,13 +113,17 @@ class ScoresViewModelTest {
             }
         }
 
-    /** The selected league decides the cadence: a live football day polls at football's thirty seconds, not hockey's. */
+    /** The selected league decides the cadence: a live football week polls at football's thirty seconds, one week request a tick. */
     @Test
     fun liveFootballGamePollsAtThirtySeconds() =
         runTest {
+            val weeks = threeNflWeeks()
+            val gamesByWeek =
+                weeks.associate { info -> info.id.key to listOf(nflGame(info.gameDays.first().date, id = "nfl-${info.id.week}")) }
             val nhl = FakeScoresRepository(testScheduler)
             val nfl = FakeScoresRepository(testScheduler)
-            nfl.respond = { date, _ -> freshDay(date, listOf(nflGame(date))) }
+            nfl.weekWindowRespond = { _, _, _, _ -> nflWindow(weeks, 10, gamesByWeek) }
+            nfl.weekRespond = weekResponder(gamesByWeek)
             val viewModel = routedViewModel(nhl, nfl, FakePreferencesRepository(storedOnly = false))
 
             viewModel.uiState.test {
@@ -126,7 +134,9 @@ class ScoresViewModelTest {
                 advanceTimeBy(130_000)
                 runCurrent()
 
-                assertEquals(listOf(0L, 30_000L, 60_000L, 90_000L, 120_000L), nfl.times)
+                assertEquals(listOf(0L, 30_000L, 60_000L, 90_000L, 120_000L), nfl.weekTimes)
+                assertTrue("a football poll costs one week request and no dated one", nfl.calls.isEmpty())
+                assertTrue("a football poll never forces a dated load", nfl.refreshCalls.isEmpty())
                 cancelAndIgnoreRemainingEvents()
             }
         }
@@ -1268,26 +1278,32 @@ class ScoresViewModelTest {
     /**
      * An NFL game must not reach an NHL read, even when the NFL feed holds one for the same date.
      *
-     * The 27th is beside the 26th, so NHL's copy of it is remembered first. The drawer then moves to NFL, which
-     * remembers the NFL copy of the same date. The selection moves away from the 27th before the drawer returns to
-     * NHL, so nothing re-reads that date under NHL: whatever the store still holds for it is what NHL draws.
-     * A store keyed by date alone would hand back the NFL copy at that point.
+     * The 27th is beside the 26th, so NHL's copy of it is remembered first. The drawer then moves to NFL,
+     * whose pages are weeks: the week holding the 27th carries the NFL copy, and hockey's remembered day
+     * stays apart from it. The selection moves away before the drawer returns to NHL, so nothing re-reads
+     * that date under NHL: whatever the store still holds for it is what NHL draws. A store keyed by date
+     * alone would hand back the NFL copy at that point.
      */
     @Test
     fun aRoutingSlipFails() =
         runTest {
             val day = "2026-10-27"
-            val index =
+            val dense =
                 listOf("2026-10-25", "2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30")
                     .map { DateIndexEntry(it, 1) }
+            val weeks = threeNflWeeks()
+            val nhlCopy = game(date = day, id = "nhl-27")
+            val nflWeekGame = nflGame(day, id = "nfl-week")
+            val gamesByWeek =
+                weeks.associate { info ->
+                    info.id.key to if (info.contains(day)) listOf(nflWeekGame) else emptyList()
+                }
             val nhl = FakeScoresRepository(testScheduler)
             val nfl = FakeScoresRepository(testScheduler)
-            val nhlCopy = game(date = day, id = "nhl-27")
-            val nflCopy = nflGame(day)
-            nhl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(game(date = date)), index, 0), Freshness.Fresh, null) }
-            nhl.cache(day, ScoreDay(day, listOf(nhlCopy), index, 0))
-            nfl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(nflGame(date)), index, 0), Freshness.Fresh, null) }
-            nfl.cache(day, ScoreDay(day, listOf(nflCopy), index, 0))
+            nhl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(game(date = date)), dense, 0), Freshness.Fresh, null) }
+            nhl.cache(day, ScoreDay(day, listOf(nhlCopy), dense, 0))
+            nfl.weekWindowRespond = { _, _, _, _ -> nflWindow(weeks, 9, gamesByWeek) }
+            nfl.weekRespond = weekResponder(gamesByWeek)
             val viewModel = routedViewModel(nhl, nfl, FakePreferencesRepository(storedOnly = false))
 
             viewModel.uiState.test {
@@ -1299,9 +1315,12 @@ class ScoresViewModelTest {
 
                 viewModel.selectLeague("nfl")
                 runCurrent()
-                assertEquals(listOf(nflCopy), expectMostRecentItem().rowsByDate[day])
+                val footballState = expectMostRecentItem()
+                assertEquals("2-9", footballState.selectedWeekId)
+                assertEquals(listOf(nflWeekGame), footballState.rowsByWeek["2-9"])
+                assertTrue(footballState.rows.all { it.involvesNfl() })
 
-                viewModel.selectDate("2026-10-29")
+                viewModel.selectDate("2026-10-25")
                 runCurrent()
                 viewModel.selectLeague("nhl")
                 runCurrent()
@@ -1317,24 +1336,23 @@ class ScoresViewModelTest {
      * A warm-up belongs to the league that scheduled it.
      *
      * The warm-up waits out a settle delay in the view model's scope, not the poll's, so restarting the poll on a
-     * league switch does not cancel it. The new league's own warm-up does cancel it - but only once its load has
-     * returned, and a warm-up fires on a timer. Football loading slower than the delay is therefore the case that
-     * leaks: the hockey `prefetchAdjacent` fires while the drawer sits on football. The second half proves the
-     * mechanism is alive, so the zero is a cancellation and not a warm-up that never existed.
+     * league switch does not cancel it. Football loading slower than the delay is therefore the case that
+     * leaks: the hockey `prefetchAdjacent` fires while the drawer sits on football. Football itself warms
+     * nothing once it loads - its neighbor weeks arrived with the window - so the zero on its side is a
+     * cancellation that stayed cancelled, not a warm-up that never existed.
      */
     @Test
     fun aLeagueSwitchDropsTheWarmUpTheOtherLeagueScheduled() =
         runTest {
+            val weeks = threeNflWeeks()
+            val gamesByWeek =
+                weeks.associate { info -> info.id.key to listOf(nflGame(info.gameDays.first().date)) }
             val nhl = FakeScoresRepository(testScheduler)
             val nfl = FakeScoresRepository(testScheduler)
-            // Football warms only the neighboring game days of its index, so the index has to hold the landing
-            // day and a neighbor for the warm-up below to exist at all.
-            nfl.gameDaysRespond = { _, _, _, _ ->
-                listOf(DateIndexEntry("2026-10-26", 1), DateIndexEntry("2026-10-29", 1))
-            }
-            nfl.respond = { date, _ ->
+            nfl.weekWindowRespond = { _, _, _, _ -> nflWindow(weeks, 9, gamesByWeek) }
+            nfl.weekRespond = { id, today, force ->
                 delay(700)
-                freshDay(date)
+                weekResponder(gamesByWeek)(id, today, force)
             }
             val viewModel = routedViewModel(nhl, nfl, FakePreferencesRepository(storedOnly = false))
 
@@ -1351,98 +1369,22 @@ class ScoresViewModelTest {
 
                 advanceTimeBy(800)
                 runCurrent()
-                assertTrue("football warms its own neighbours once it loads", nfl.prefetchCalls.isNotEmpty())
+                assertTrue("football loaded its week through the window", nfl.weekCalls.isNotEmpty())
+                assertEquals("football warms no dated days: its neighbors arrived with the window", 0, nfl.prefetchCalls.size)
                 cancelAndIgnoreRemainingEvents()
             }
         }
 
     /**
-     * Viewing Sunday warms Thursday and Monday: the neighboring game days in the sparse index, not Saturday and
-     * Tuesday, the calendar days either side that hold no games and cannot be swiped to.
-     */
-    @Test
-    fun viewingSundayWarmsThursdayAndMondayNotTheCalendarDays() =
-        runTest {
-            val thu = "2026-10-29"
-            val sun = "2026-11-01"
-            val mon = "2026-11-02"
-            val index = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1))
-            val nhl = FakeScoresRepository(testScheduler)
-            val nfl = FakeScoresRepository(testScheduler)
-            nfl.gameDaysRespond = { _, _, _, _ -> index }
-            nfl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(nflGame(date)), emptyList(), 0), Freshness.Fresh, null) }
-            val viewModel =
-                routedViewModel(
-                    nhl,
-                    nfl,
-                    FakePreferencesRepository(storedOnly = false),
-                    clock = FixedClock(Instant.parse("2026-11-01T16:00:00Z")),
-                )
-            viewModel.selectLeague("nfl")
-
-            viewModel.uiState.test {
-                awaitItem()
-                runCurrent()
-                assertEquals(sun, expectMostRecentItem().selectedDate)
-                advanceTimeBy(600)
-                runCurrent()
-
-                assertEquals(
-                    listOf(listOf(thu, mon)),
-                    nfl.neighborPrefetchCalls.map { it.neighborDates },
-                )
-                cancelAndIgnoreRemainingEvents()
-            }
-        }
-
-    /** The first game day in the index has no predecessor, so only the next game day is warmed. */
-    @Test
-    fun viewingTheFirstGameDayWarmsOnlyTheNextOne() =
-        runTest {
-            val thu = "2026-10-29"
-            val sun = "2026-11-01"
-            val mon = "2026-11-02"
-            val index = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1))
-            val nhl = FakeScoresRepository(testScheduler)
-            val nfl = FakeScoresRepository(testScheduler)
-            nfl.gameDaysRespond = { _, _, _, _ -> index }
-            nfl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(nflGame(date)), emptyList(), 0), Freshness.Fresh, null) }
-            val viewModel =
-                routedViewModel(
-                    nhl,
-                    nfl,
-                    FakePreferencesRepository(storedOnly = false),
-                    clock = FixedClock(Instant.parse("2026-10-27T16:00:00Z")),
-                )
-            viewModel.selectLeague("nfl")
-
-            viewModel.uiState.test {
-                awaitItem()
-                runCurrent()
-                // Opening on the Tuesday lands on Thursday, the first game day held.
-                assertEquals(thu, expectMostRecentItem().selectedDate)
-                advanceTimeBy(600)
-                runCurrent()
-
-                assertEquals(
-                    listOf(listOf(sun)),
-                    nfl.neighborPrefetchCalls.map { it.neighborDates },
-                )
-                cancelAndIgnoreRemainingEvents()
-            }
-        }
-
-    /**
-     * An empty index - the off-season - holds no game day to reach, so football warms nothing at all rather than
-     * falling back to the calendar days either side.
+     * An empty week window - the off-season, or a window that could not be read - holds no week to page to,
+     * so football warms nothing at all rather than falling back to the calendar days either side.
      */
     @Test
     fun anEmptyNflIndexWarmsNothing() =
         runTest {
             val nhl = FakeScoresRepository(testScheduler)
             val nfl = FakeScoresRepository(testScheduler)
-            nfl.gameDaysRespond = { _, _, _, _ -> emptyList() }
-            nfl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(nflGame(date)), emptyList(), 0), Freshness.Fresh, null) }
+            nfl.weekWindowRespond = { _, _, _, _ -> NflWeekWindow(emptyList(), null) }
             val viewModel =
                 routedViewModel(
                     nhl,
@@ -1458,55 +1400,114 @@ class ScoresViewModelTest {
                 advanceTimeBy(1_000)
                 runCurrent()
 
-                assertTrue("no neighbor warm-up may fire on an empty index", nfl.neighborPrefetchCalls.isEmpty())
-                assertEquals("no warm-up of either kind may fire on an empty index", 0, nfl.prefetchCalls.size)
+                assertEquals("no warm-up may fire on an empty window", 0, nfl.prefetchCalls.size)
+                assertTrue("no week load may fire without a week to load", nfl.weekCalls.isEmpty())
                 cancelAndIgnoreRemainingEvents()
             }
         }
 
     /**
-     * The NFL card names its season by the year it starts. NHL keeps its span, and each league's own last game decides
-     * the label: the same selected day reads `2026` under NFL and `2025–26` under NHL.
+     * Viewing a football week warms no dated days: the weeks either side of it arrived with the window that
+     * loaded it, so there is nothing left for a warm-up to fetch.
+     */
+    @Test
+    fun viewingAFootballWeekWarmsNothing() =
+        runTest {
+            val weeks = threeNflWeeks()
+            val gamesByWeek =
+                weeks.associate { info -> info.id.key to listOf(nflGame(info.gameDays.first().date)) }
+            val nhl = FakeScoresRepository(testScheduler)
+            val nfl = FakeScoresRepository(testScheduler)
+            nfl.weekWindowRespond = { _, _, _, _ -> nflWindow(weeks, 10, gamesByWeek) }
+            nfl.weekRespond = weekResponder(gamesByWeek)
+            val viewModel =
+                routedViewModel(
+                    nhl,
+                    nfl,
+                    FakePreferencesRepository(storedOnly = false),
+                    clock = FixedClock(Instant.parse("2026-10-27T16:00:00Z")),
+                )
+            viewModel.selectLeague("nfl")
+
+            viewModel.uiState.test {
+                awaitItem()
+                runCurrent()
+                assertEquals("2-10", expectMostRecentItem().selectedWeekId)
+                advanceTimeBy(600)
+                runCurrent()
+
+                assertTrue("the week itself was loaded", nfl.weekCalls.isNotEmpty())
+                assertEquals("no dated warm-up may fire for a week page", 0, nfl.prefetchCalls.size)
+                assertTrue("no dated load may fire for a week page", nfl.calls.isEmpty())
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    /**
+     * The football week reaches the shelf while hockey has none: hockey's week stays null, and football's
+     * week is the selected week's own number, with its label and game days held for the chips and the dots.
      */
     @Test
     fun theFootballWeekReachesTheShelfWhileHockeyHasNone() =
         runTest {
+            val weeks = threeNflWeeks()
+            val gamesByWeek =
+                weeks.associate { info -> info.id.key to listOf(nflGame(info.gameDays.first().date)) }
             val nhl = FakeScoresRepository(testScheduler)
             val nfl = FakeScoresRepository(testScheduler)
             nhl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(game(date = date)), emptyList(), 0), Freshness.Fresh, null) }
-            // The week is the feed's, so it rides on the day rather than being derived from a date on the screen.
-            nfl.respond = { date, _ ->
-                val football =
-                    game(date = date).copy(
-                        id = GameId(League.NFL, "phi-dal"),
-                        home = TeamRef(TeamKey(League.NFL, "PHI")),
-                        away = TeamRef(TeamKey(League.NFL, "DAL")),
-                    )
-                Loadable(ScoreDay(date, listOf(football), emptyList(), 0, week = 12), Freshness.Fresh, null)
-            }
+            nfl.weekWindowRespond = { _, _, _, _ -> nflWindow(weeks, 9, gamesByWeek) }
+            nfl.weekRespond = weekResponder(gamesByWeek)
             val viewModel = routedViewModel(nhl, nfl)
 
             viewModel.uiState.test {
                 awaitItem()
                 runCurrent()
-                assertNull("hockey has no weeks to label", expectMostRecentItem().week)
+                val opened = expectMostRecentItem()
+                assertNull("hockey has no weeks to label", opened.week)
+                assertNull(opened.selectedWeekId)
 
                 viewModel.selectLeague("nfl")
                 runCurrent()
 
-                assertEquals(12, expectMostRecentItem().week)
+                val footballState = expectMostRecentItem()
+                assertEquals(9, footballState.week)
+                assertEquals("2-9", footballState.selectedWeekId)
+                assertEquals("Week 9", footballState.nflWeeks.firstOrNull { it.id.key == "2-9" }?.label)
+                assertEquals(
+                    listOf("2026-10-22", "2026-10-25", "2026-10-26"),
+                    footballState.dateIndex.take(3).map { it.date },
+                )
                 cancelAndIgnoreRemainingEvents()
             }
         }
 
+    /**
+     * The NFL card names its season by the year it starts. NHL keeps its span. Football's last games are the
+     * last indexed week's: past the Super Bowl there is no current week, and the trailing window's last game
+     * day is the landing, so the label is read from it.
+     */
     @Test
     fun theNflSeasonLabelIsItsStartYear() =
         runTest {
+            val lastWeek =
+                nflWeekInfo(18, "Week 18", "2027-01-06", "2027-01-13", listOf("2027-01-10" to 1))
+            val superBowl =
+                nflWeekInfo(
+                    4,
+                    "Super Bowl",
+                    "2027-02-03",
+                    "2027-02-16",
+                    listOf("2027-02-15" to 1),
+                    seasonType = 3,
+                )
+            val finalGame = nflGame("2027-02-15", id = "super-bowl").copy(state = GameState.Final)
+            val gamesByWeek = mapOf("2-18" to emptyList<Game>(), "3-4" to listOf(finalGame))
             val nhl = FakeScoresRepository(testScheduler)
             val nfl = FakeScoresRepository(testScheduler)
             nhl.respond = { date, _ -> offSeasonDay(date) }
-            // January 2027 is still the 2026 NFL season, and September 2027 starts the next one: a dark day across seasons.
-            nfl.respond = { date, _ -> offSeasonDay(date, previous = "2027-01-10", next = "2027-09-09") }
+            nfl.weekWindowRespond = { _, _, _, _ -> NflWeekWindow(listOf(lastWeek, superBowl), null, gamesByWeek) }
+            nfl.weekRespond = weekResponder(gamesByWeek)
             val viewModel = routedViewModel(nhl, nfl, clock = FixedClock(Instant.parse("2026-08-20T16:00:00Z")))
             // A day the viewer chose is never moved by the launch default, so the card is read where it lands.
             viewModel.selectDate("2026-08-20")
@@ -1518,26 +1519,28 @@ class ScoresViewModelTest {
 
                 viewModel.selectLeague("nfl")
                 runCurrent()
-                assertEquals("2026", expectMostRecentItem().offSeason?.seasonLabel)
+                val footballState = expectMostRecentItem()
+                assertEquals("3-4", footballState.selectedWeekId)
+                assertEquals("2027-02-15", footballState.offSeason?.lastGameDate)
+                assertEquals("2026", footballState.offSeason?.seasonLabel)
                 cancelAndIgnoreRemainingEvents()
             }
         }
 
     /**
-     * Opening straight onto NFL on a Tuesday lands on Thursday's game: the sparse index is loaded for the
-     * week of today and the nearest game day wins, even though today itself has no games.
+     * Opening straight onto NFL on a Tuesday shows the week just played: the calendar week whose range
+     * contains Tuesday is the one that held Thursday, Sunday and Monday, and it is the anchor.
      */
     @Test
-    fun openingOnNflOnTuesdaySelectsThursday() =
+    fun tuesdayClockOpensOnTheWeekJustPlayed() =
         runTest {
-            val thu = "2026-10-29"
-            val sun = "2026-11-01"
-            val mon = "2026-11-02"
-            val index = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1))
+            val weeks = threeNflWeeks()
+            val gamesByWeek =
+                weeks.associate { info -> info.id.key to listOf(nflGame(info.gameDays.first().date)) }
             val nhl = FakeScoresRepository(testScheduler)
             val nfl = FakeScoresRepository(testScheduler)
-            nfl.gameDaysRespond = { _, _, _, _ -> index }
-            nfl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(nflGame(date)), emptyList(), 0), Freshness.Fresh, null) }
+            nfl.weekWindowRespond = { _, _, _, _ -> nflWindow(weeks, 9, gamesByWeek) }
+            nfl.weekRespond = weekResponder(gamesByWeek)
             val viewModel =
                 routedViewModel(
                     nhl,
@@ -1552,36 +1555,69 @@ class ScoresViewModelTest {
                 runCurrent()
 
                 val state = expectMostRecentItem()
-                assertEquals(thu, state.selectedDate)
-                assertEquals(index, state.dateIndex)
+                assertEquals("2-9", state.selectedWeekId)
+                assertEquals("2026-10-21", state.selectedDate)
                 assertEquals("nfl", state.selectedLeagueId)
                 assertTrue(state.rows.isNotEmpty() && state.rows.all { it.involvesNfl() })
                 assertEquals(
-                    FakeScoresRepository.GameDaysCall("2026-10-27", 1, 1, false),
-                    nfl.gameDaysCalls.first(),
+                    FakeScoresRepository.WeekWindowCall("2026-10-27", 1, 1, false),
+                    nfl.weekWindowCalls.first(),
                 )
+                assertTrue("no dated load may open a football week", nfl.calls.isEmpty())
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
+
+    /** From Wednesday the range that contains the day is the coming week, and that is the anchor. */
+    @Test
+    fun wednesdayClockOpensOnTheComingWeek() =
+        runTest {
+            val weeks = threeNflWeeks()
+            val gamesByWeek =
+                weeks.associate { info -> info.id.key to listOf(nflGame(info.gameDays.first().date)) }
+            val nhl = FakeScoresRepository(testScheduler)
+            val nfl = FakeScoresRepository(testScheduler)
+            nfl.weekWindowRespond = { _, _, _, _ -> nflWindow(weeks, 10, gamesByWeek) }
+            nfl.weekRespond = weekResponder(gamesByWeek)
+            val viewModel =
+                routedViewModel(
+                    nhl,
+                    nfl,
+                    FakePreferencesRepository(storedOnly = false),
+                    clock = FixedClock(Instant.parse("2026-10-28T16:00:00Z")),
+                )
+            viewModel.selectLeague("nfl")
+
+            viewModel.uiState.test {
+                awaitItem()
+                runCurrent()
+
+                val state = expectMostRecentItem()
+                assertEquals("2-10", state.selectedWeekId)
+                assertEquals("2026-10-28", state.selectedDate)
+                assertTrue(state.rows.isNotEmpty() && state.rows.all { it.involvesNfl() })
                 cancelAndIgnoreRemainingEvents()
             }
         }
 
     /**
-     * A date the viewer picks while the NFL index is still arriving is theirs: when the index lands it
-     * must not be replaced by the nearest game day.
+     * A date the viewer picks while the NFL window is still arriving is theirs: when the window lands it
+     * must not be replaced by the current week's anchor. The pick still selects its own week.
      */
     @Test
     fun aDatePickedBeforeTheNflIndexArrivesIsNotOverridden() =
         runTest {
-            val thu = "2026-10-29"
             val sun = "2026-11-01"
-            val mon = "2026-11-02"
-            val index = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1))
+            val weeks = threeNflWeeks()
+            val gamesByWeek =
+                weeks.associate { info -> info.id.key to listOf(nflGame(info.gameDays.first().date)) }
             val nhl = FakeScoresRepository(testScheduler)
             val nfl = FakeScoresRepository(testScheduler)
-            nfl.gameDaysRespond = { _, _, _, _ ->
+            nfl.weekWindowRespond = { _, _, _, _ ->
                 delay(1_000)
-                index
+                nflWindow(weeks, 9, gamesByWeek)
             }
-            nfl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(nflGame(date)), emptyList(), 0), Freshness.Fresh, null) }
+            nfl.weekRespond = weekResponder(gamesByWeek)
             val viewModel =
                 routedViewModel(
                     nhl,
@@ -1594,41 +1630,42 @@ class ScoresViewModelTest {
             viewModel.uiState.test {
                 awaitItem()
                 runCurrent()
-                // The index is still a second away when the viewer picks Sunday.
+                // The window is still a second away when the viewer picks Sunday.
                 viewModel.selectDate(sun)
                 runCurrent()
-                advanceTimeBy(1_000)
+                advanceTimeBy(2_000)
                 runCurrent()
 
-                assertEquals(sun, expectMostRecentItem().selectedDate)
+                assertEquals(sun, viewModel.uiState.value.selectedDate)
+                assertEquals("2-10", viewModel.uiState.value.selectedWeekId)
                 advanceTimeBy(2_000)
                 runCurrent()
                 assertEquals(sun, viewModel.uiState.value.selectedDate)
+                assertEquals("2-10", viewModel.uiState.value.selectedWeekId)
                 cancelAndIgnoreRemainingEvents()
             }
         }
 
     /**
      * Switching league rebuilds the pages and the selection for the league arrived at, in both
-     * directions: NFL lands on its nearest game day, and hockey back on the day it opens on.
+     * directions: NFL lands on its current week, and hockey back on the day it opens on.
      */
     @Test
     fun switchingLeagueReanchorsToTheNewLeagueInBothDirections() =
         runTest {
             val tue = "2026-10-27"
             val wed = "2026-10-28"
-            val thu = "2026-10-29"
-            val sun = "2026-11-01"
-            val mon = "2026-11-02"
+            val weeks = threeNflWeeks()
+            val gamesByWeek =
+                weeks.associate { info -> info.id.key to listOf(nflGame(info.gameDays.first().date)) }
             val dense =
                 listOf("2026-10-25", "2026-10-26", "2026-10-27", "2026-10-28", "2026-10-29", "2026-10-30", "2026-10-31")
                     .map { DateIndexEntry(it, 1) }
-            val sparse = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1))
             val nhl = FakeScoresRepository(testScheduler)
             val nfl = FakeScoresRepository(testScheduler)
             nhl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(game(date = date)), dense, 0), Freshness.Fresh, null) }
-            nfl.gameDaysRespond = { _, _, _, _ -> sparse }
-            nfl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(nflGame(date)), emptyList(), 0), Freshness.Fresh, null) }
+            nfl.weekWindowRespond = { _, _, _, _ -> nflWindow(weeks, 9, gamesByWeek) }
+            nfl.weekRespond = weekResponder(gamesByWeek)
             val viewModel =
                 routedViewModel(
                     nhl,
@@ -1652,16 +1689,19 @@ class ScoresViewModelTest {
 
                 viewModel.selectLeague("nfl")
                 runCurrent()
-                val football = expectMostRecentItem()
-                assertEquals("nfl", football.selectedLeagueId)
-                assertEquals(thu, football.selectedDate)
-                assertEquals(sparse, football.dateIndex)
-                assertTrue(football.rows.all { it.involvesNfl() })
+                val footballState = expectMostRecentItem()
+                assertEquals("nfl", footballState.selectedLeagueId)
+                assertEquals("2-9", footballState.selectedWeekId)
+                assertTrue(footballState.rows.all { it.involvesNfl() })
+                assertEquals(
+                    listOf("2026-10-22", "2026-10-25", "2026-10-26"),
+                    footballState.dateIndex.take(3).map { it.date },
+                )
 
-                // And a date picked under football does not carry back into hockey, whose landing is today's.
-                viewModel.selectDate(mon)
+                // A week picked under football does not carry back into hockey, whose landing is today's.
+                viewModel.selectDate("2026-11-02")
                 runCurrent()
-                assertEquals(mon, expectMostRecentItem().selectedDate)
+                assertEquals("2-10", expectMostRecentItem().selectedWeekId)
 
                 viewModel.selectLeague("nhl")
                 runCurrent()
@@ -1669,56 +1709,38 @@ class ScoresViewModelTest {
                 assertEquals("nhl", back.selectedLeagueId)
                 assertEquals(tue, back.selectedDate)
                 assertEquals(dense, back.dateIndex)
+                assertNull(back.selectedWeekId)
                 assertTrue(back.rows.none { it.involvesNfl() })
                 cancelAndIgnoreRemainingEvents()
             }
         }
 
     /**
-     * Reaching the last game day asks for one more week after it and appends those days; reaching the
-     * first asks for one more week before it and prepends, without the visible day moving.
+     * Reaching the first page asks for one more week before it, and the visible week does not move;
+     * reaching the last asks for one more week after it.
      */
     @Test
     fun reachingAnEdgeGameDayExtendsTheIndexByOneWeekOnThatSide() =
         runTest {
-            val firstThu = "2026-10-29"
-            val sun = "2026-11-01"
-            val mon = "2026-11-02"
-            val prevThu = "2026-10-22"
+            val w8 =
+                nflWeekInfo(8, "Week 8", "2026-10-14", "2026-10-20", listOf("2026-10-15" to 1, "2026-10-18" to 16, "2026-10-19" to 1))
+            val center = threeNflWeeks()
+            val w12 =
+                nflWeekInfo(12, "Week 12", "2026-11-11", "2026-11-17", listOf("2026-11-12" to 1, "2026-11-15" to 16, "2026-11-16" to 1))
+            val all = listOf(w8) + center + listOf(w12)
+            val gamesByWeek =
+                all.associate { info -> info.id.key to listOf(nflGame(info.gameDays.first().date)) }
             val nhl = FakeScoresRepository(testScheduler)
             val nfl = FakeScoresRepository(testScheduler)
-            nfl.gameDaysRespond = { date, before, after, _ ->
+            nfl.weekWindowRespond = { _, before, after, _ ->
                 when {
-                    before == 1 && after == 1 -> {
-                        listOf(DateIndexEntry(firstThu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1))
-                    }
-
-                    date == firstThu && before == 1 && after == 0 -> {
-                        listOf(
-                            DateIndexEntry(prevThu, 1),
-                            DateIndexEntry("2026-10-25", 16),
-                            DateIndexEntry("2026-10-26", 1),
-                        )
-                    }
-
-                    date == prevThu && before == 1 && after == 0 -> {
-                        listOf(
-                            DateIndexEntry("2026-10-15", 1),
-                            DateIndexEntry("2026-10-18", 16),
-                            DateIndexEntry("2026-10-19", 1),
-                        )
-                    }
-
-                    before == 0 && after == 1 -> {
-                        listOf(DateIndexEntry("2026-11-05", 1), DateIndexEntry("2026-11-08", 16))
-                    }
-
-                    else -> {
-                        emptyList()
-                    }
+                    before == 1 && after == 1 -> nflWindow(center, 10, gamesByWeek)
+                    before == 1 && after == 0 -> nflWindow(listOf(w8, center.first()), 10, gamesByWeek)
+                    before == 0 && after == 1 -> nflWindow(listOf(center.last(), w12), 10, gamesByWeek)
+                    else -> NflWeekWindow(emptyList(), NflWeekId(2, 10))
                 }
             }
-            nfl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(nflGame(date)), emptyList(), 0), Freshness.Fresh, null) }
+            nfl.weekRespond = weekResponder(gamesByWeek)
             val viewModel =
                 routedViewModel(
                     nhl,
@@ -1731,78 +1753,98 @@ class ScoresViewModelTest {
             viewModel.uiState.test {
                 awaitItem()
                 runCurrent()
-                // The anchor lands on Thursday, the first page held, so the week before it is prepended
-                // at once and Thursday stays selected.
+                // The anchor lands on Week 10, the middle page held, so nothing is extended yet.
                 val landed = expectMostRecentItem()
-                assertEquals(firstThu, landed.selectedDate)
-                assertEquals(listOf(prevThu, "2026-10-25", "2026-10-26", firstThu, sun, mon), landed.dateIndex.map { it.date })
+                assertEquals("2-10", landed.selectedWeekId)
+                assertEquals(listOf("2-9", "2-10", "2-11"), landed.nflWeeks.map { it.id.key })
 
-                viewModel.selectDate(mon)
-                runCurrent()
-                val appended = expectMostRecentItem()
-                assertEquals(mon, appended.selectedDate)
-                assertEquals(listOf("2026-11-05", "2026-11-08"), appended.dateIndex.takeLast(2).map { it.date })
-                assertTrue(
-                    FakeScoresRepository.GameDaysCall(mon, 0, 1, false) in nfl.gameDaysCalls,
-                )
-
-                viewModel.selectDate(prevThu)
+                viewModel.selectDate("2026-10-21")
                 runCurrent()
                 val prepended = expectMostRecentItem()
-                assertEquals(prevThu, prepended.selectedDate)
-                assertEquals(listOf("2026-10-15", "2026-10-18", "2026-10-19"), prepended.dateIndex.take(3).map { it.date })
+                assertEquals("2-9", prepended.selectedWeekId)
+                assertEquals(listOf("2-8", "2-9", "2-10", "2-11"), prepended.nflWeeks.map { it.id.key })
                 assertTrue(
-                    FakeScoresRepository.GameDaysCall(prevThu, 1, 0, false) in nfl.gameDaysCalls,
+                    FakeScoresRepository.WeekWindowCall("2026-10-21", 1, 0, false) in nfl.weekWindowCalls,
+                )
+
+                viewModel.selectDate("2026-11-04")
+                runCurrent()
+                val appended = expectMostRecentItem()
+                assertEquals("2-11", appended.selectedWeekId)
+                assertEquals(listOf("2-8", "2-9", "2-10", "2-11", "2-12"), appended.nflWeeks.map { it.id.key })
+                assertTrue(
+                    FakeScoresRepository.WeekWindowCall("2026-11-04", 0, 1, false) in nfl.weekWindowCalls,
                 )
                 cancelAndIgnoreRemainingEvents()
             }
         }
 
     /**
-     * A pull on NFL force-refreshes the week index, and no poll tick ever asks for it: the index is
-     * counted on its own, beside the day loads it must never join.
+     * A pull on NFL force-refreshes the week window - the selected week's request rides in it - and no poll
+     * tick ever asks for the window: the window is counted on its own, beside the week loads it must never join.
      */
     @Test
     fun pullToRefreshForcesTheNflIndexButPollingNeverCallsIt() =
         runTest {
-            val today = "2026-10-29"
-            val index =
-                listOf("2026-10-25", "2026-10-26", today, "2026-11-01", "2026-11-02", "2026-11-05")
-                    .map { DateIndexEntry(it, 1) }
+            // Week 8 held before the current week, so the anchor lands mid-window and extends nothing.
+            val weeks =
+                listOf(
+                    nflWeekInfo(
+                        8,
+                        "Week 8",
+                        "2026-10-14",
+                        "2026-10-20",
+                        listOf("2026-10-15" to 1, "2026-10-18" to 16, "2026-10-19" to 1),
+                    ),
+                ) + threeNflWeeks()
+            val gamesByWeek =
+                weeks.associate { info -> info.id.key to listOf(nflGame(info.gameDays.first().date)) }
             val nhl = FakeScoresRepository(testScheduler)
             val nfl = FakeScoresRepository(testScheduler)
-            nfl.gameDaysRespond = { _, _, _, _ -> index }
-            nfl.respond = { date, _ -> Loadable(ScoreDay(date, listOf(nflGame(date)), emptyList(), 0), Freshness.Fresh, null) }
+            nfl.weekWindowRespond = { _, _, _, _ -> nflWindow(weeks, 9, gamesByWeek) }
+            nfl.weekRespond = weekResponder(gamesByWeek)
             val viewModel =
                 routedViewModel(
                     nhl,
                     nfl,
                     FakePreferencesRepository(storedOnly = false),
-                    clock = FixedClock(Instant.parse("2026-10-29T16:00:00Z")),
+                    clock = FixedClock(Instant.parse("2026-10-27T16:00:00Z")),
                 )
             viewModel.selectLeague("nfl")
 
             viewModel.uiState.test {
                 awaitItem()
                 runCurrent()
-                assertEquals(today, expectMostRecentItem().selectedDate)
-                assertEquals(listOf(FakeScoresRepository.GameDaysCall(today, 1, 1, false)), nfl.gameDaysCalls)
+                assertEquals("2-9", expectMostRecentItem().selectedWeekId)
+                assertEquals(
+                    listOf(FakeScoresRepository.WeekWindowCall("2026-10-27", 1, 1, false)),
+                    nfl.weekWindowCalls,
+                )
 
-                // Three live cadence ticks pass; the day polls, the index does not.
+                // Three live cadence ticks pass; the week polls, the window does not.
                 advanceTimeBy(95_000)
                 runCurrent()
-                assertTrue("expected poll ticks, not one load", nfl.calls.size >= 3)
-                assertEquals(1, nfl.gameDaysCalls.size)
+                assertTrue("expected poll ticks, not one load", nfl.weekCalls.size >= 3)
+                assertEquals(1, nfl.weekWindowCalls.size)
+                assertTrue("a football poll makes no dated request", nfl.calls.isEmpty())
 
                 viewModel.onPullToRefresh()
                 runCurrent()
-                assertEquals(2, nfl.gameDaysCalls.size)
-                assertEquals(FakeScoresRepository.GameDaysCall(today, 1, 1, true), nfl.gameDaysCalls.last())
-                assertTrue(nfl.refreshCalls.isNotEmpty())
+                assertEquals(2, nfl.weekWindowCalls.size)
+                assertEquals(
+                    FakeScoresRepository.WeekWindowCall("2026-10-27", 1, 1, true),
+                    nfl.weekWindowCalls.last(),
+                )
+                assertTrue("a pull must not force a dated load", nfl.refreshCalls.isEmpty())
+                assertEquals(
+                    "the forced window already read the week, so its load stays cache-aware",
+                    false,
+                    nfl.weekCalls.last().forceRefresh,
+                )
 
                 advanceTimeBy(95_000)
                 runCurrent()
-                assertEquals("polling after a pull must not ask for the index again", 2, nfl.gameDaysCalls.size)
+                assertEquals("polling after a pull must not ask for the window again", 2, nfl.weekWindowCalls.size)
                 cancelAndIgnoreRemainingEvents()
             }
         }
@@ -1880,26 +1922,6 @@ private class FakeScoresRepository(
         prefetchCalls += Call(scheduler.currentTime, date, today)
     }
 
-    data class NeighborCall(
-        val at: Long,
-        val date: String,
-        val today: String,
-        val neighborDates: List<String>,
-    )
-
-    /** Every neighbor warm-up, beside [prefetchCalls]: which game days were passed decides what is fetched. */
-    val neighborPrefetchCalls = mutableListOf<NeighborCall>()
-
-    override suspend fun prefetchNeighborDays(
-        date: String,
-        today: String,
-        neighborDates: List<String>,
-    ) {
-        neighborPrefetchCalls += NeighborCall(scheduler.currentTime, date, today, neighborDates)
-        // A neighbor warm-up is still the warm-up the older tests count, so it lands in both lists.
-        prefetchCalls += Call(scheduler.currentTime, date, today)
-    }
-
     /**
      * Days already on disk: the neighbour pages read these and never ask for them.
      *
@@ -1971,6 +1993,63 @@ private class FakeScoresRepository(
         gameDaysCalls += GameDaysCall(date, weeksBefore, weeksAfter, forceRefresh)
         return gameDaysRespond(date, weeksBefore, weeksAfter, forceRefresh)
     }
+
+    data class WeekWindowCall(
+        val date: String,
+        val weeksBefore: Int,
+        val weeksAfter: Int,
+        val forceRefresh: Boolean,
+    )
+
+    /** Every week-window ask, in order: a poll tick must never add to this list. */
+    val weekWindowCalls = mutableListOf<WeekWindowCall>()
+    var weekWindowRespond: suspend (String, Int, Int, Boolean) -> NflWeekWindow =
+        { _, _, _, _ -> NflWeekWindow(emptyList(), null) }
+
+    override suspend fun nflWeekWindow(
+        date: String,
+        weeksBefore: Int,
+        weeksAfter: Int,
+        forceRefresh: Boolean,
+    ): NflWeekWindow {
+        weekWindowCalls += WeekWindowCall(date, weeksBefore, weeksAfter, forceRefresh)
+        return weekWindowRespond(date, weeksBefore, weeksAfter, forceRefresh)
+    }
+
+    data class WeekCall(
+        val at: Long,
+        val weekId: String,
+        val today: String,
+        val forceRefresh: Boolean,
+    )
+
+    /** Every week load, beside the dated [calls]: a football poll must land here and nowhere else. */
+    val weekCalls = mutableListOf<WeekCall>()
+    val weekTimes: List<Long> get() = weekCalls.map { it.at }
+    var weekRespond: suspend (NflWeekId, String, Boolean) -> Loadable<NflWeekPage> =
+        { id, _, _ -> Loadable(NflWeekPage(id, listOf(nflGame("2026-10-26"))), Freshness.Fresh, null) }
+
+    override suspend fun loadNflWeek(
+        weekId: NflWeekId,
+        today: String,
+        weekStart: String?,
+        weekEnd: String?,
+        forceRefresh: Boolean,
+    ): Loadable<NflWeekPage> {
+        weekCalls += WeekCall(scheduler.currentTime, weekId.key, today, forceRefresh)
+        return weekRespond(weekId, today, forceRefresh)
+    }
+
+    private val diskWeeks = mutableMapOf<String, List<Game>>()
+
+    fun cacheWeek(
+        weekId: String,
+        games: List<Game>,
+    ) {
+        diskWeeks[weekId] = games
+    }
+
+    override suspend fun cachedNflWeek(weekId: NflWeekId): List<Game>? = diskWeeks[weekId.key]
 }
 
 private class FakePreferencesRepository(
@@ -2140,6 +2219,42 @@ private fun nflGame(
     )
 
 private fun Game.involvesNfl(): Boolean = home.key.league == League.NFL || away.key.league == League.NFL
+
+/** One held NFL week: its range, label and game days, the way the calendar states them. */
+private fun nflWeekInfo(
+    week: Int,
+    label: String,
+    start: String,
+    end: String,
+    gameDays: List<Pair<String, Int>>,
+    seasonType: Int = 2,
+): NflWeekInfo =
+    NflWeekInfo(
+        id = NflWeekId(seasonType, week),
+        label = label,
+        startDate = start,
+        endDate = end,
+        gameDays = gameDays.map { (date, count) -> DateIndexEntry(date, count) },
+    )
+
+/** The three weeks these tests page between: Week 9 played Thu-Sun-Mon Oct 22-26, Week 10 Oct 29-Nov 2, Week 11 Nov 5-9. */
+private fun threeNflWeeks(): List<NflWeekInfo> =
+    listOf(
+        nflWeekInfo(9, "Week 9", "2026-10-21", "2026-10-27", listOf("2026-10-22" to 1, "2026-10-25" to 16, "2026-10-26" to 1)),
+        nflWeekInfo(10, "Week 10", "2026-10-28", "2026-11-03", listOf("2026-10-29" to 1, "2026-11-01" to 16, "2026-11-02" to 1)),
+        nflWeekInfo(11, "Week 11", "2026-11-04", "2026-11-10", listOf("2026-11-05" to 1, "2026-11-08" to 16, "2026-11-09" to 1)),
+    )
+
+/** The window answer for the weeks around the current one, holding each week's games. */
+private fun nflWindow(
+    weeks: List<NflWeekInfo>,
+    currentWeek: Int,
+    gamesByWeek: Map<String, List<Game>>,
+): NflWeekWindow = NflWeekWindow(weeks, NflWeekId(2, currentWeek), gamesByWeek)
+
+/** A week load answering from the same games the window held, so the poll and the pages agree. */
+private fun weekResponder(gamesByWeek: Map<String, List<Game>>): suspend (NflWeekId, String, Boolean) -> Loadable<NflWeekPage> =
+    { id, _, _ -> Loadable(NflWeekPage(id, gamesByWeek[id.key].orEmpty()), Freshness.Fresh, null) }
 
 private fun freshDay(
     date: String,

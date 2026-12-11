@@ -4,6 +4,7 @@ import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.model.DateIndexEntry
 import net.montycasa.roux.domain.model.Game
+import net.montycasa.roux.domain.model.NflWeekInfo
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.policy.FavoritesHint
 import net.montycasa.roux.domain.policy.LeagueOrder
@@ -89,6 +90,30 @@ data class ScoresUiState(
      * boundary in the list to read a favourite from.
      */
     val favouriteTeams: Set<TeamKey> = emptySet(),
+    /**
+     * The NFL weeks the pager holds, in calendar order: one page per week, each named by its calendar label.
+     *
+     * Empty for hockey, whose pages are days, and empty for football until its first window lands - the pager
+     * then holds the single selected page it always held, so loading and failure still have somewhere to draw.
+     */
+    val nflWeeks: List<NflWeekInfo> = emptyList(),
+    /**
+     * The NFL week [rows] belongs to, as its [NflWeekInfo.id] key, or null for hockey and until a week is known.
+     *
+     * [selectedDate] stays a date in football too - a date inside the selected week - so the calendar and the
+     * shelf keep speaking dates, and this names which week that date selects.
+     */
+    val selectedWeekId: String? = null,
+    /** The NFL week [rows] were loaded for; the selected week's own rows, against a neighbor's cached copy. */
+    val loadedWeekId: String? = null,
+    /**
+     * Rows for every NFL week the screen knows, already filtered and ordered like [rows], keyed by week id.
+     *
+     * Read from the week window the view model already fetched, never fetched for a neighbor's own sake: the
+     * weeks either side of the selection arrived with it. An entry holding no games is a week known to be
+     * empty, which is what lets its page say so instead of borrowing the selected week's verdict.
+     */
+    val rowsByWeek: Map<String, List<Game>> = emptyMap(),
 )
 
 /**

@@ -9,6 +9,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
 import net.montycasa.roux.data.cache.CacheKey
 import net.montycasa.roux.data.cache.CacheKind
 import net.montycasa.roux.data.cache.ResponseCache
@@ -29,6 +31,10 @@ import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.DateIndexEntry
 import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.GameState
+import net.montycasa.roux.domain.model.NflWeekId
+import net.montycasa.roux.domain.model.NflWeekInfo
+import net.montycasa.roux.domain.model.NflWeekPage
+import net.montycasa.roux.domain.model.NflWeekWindow
 import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.policy.DayRelation
 import net.montycasa.roux.domain.policy.DaySlate
@@ -84,6 +90,9 @@ internal class NflScoresRepositoryImpl(
      * by, a day load - the poll path's one-request promise is about its own map.
      */
     private val weekFlights = mutableMapOf<String, CompletableDeferred<WeekFetched>>()
+
+    /** Where a week's range and a game's day are taken: the calendar turns over in the Eastern morning. */
+    private val nflZone = TimeZone.of("America/New_York")
 
     /** The one in-flight current-week request that carries the calendar, or null when none is running. */
     private var calendarFlight: CompletableDeferred<ByteArray?>? = null
@@ -285,33 +294,13 @@ internal class NflScoresRepositoryImpl(
         val before = weeksBefore.coerceAtLeast(0)
         val after = weeksAfter.coerceAtLeast(0)
 
-        var bareBytes: ByteArray? = null
-        var bareRef: NflWeekRef? = null
-        var calendarRefreshed = false
-
-        var weeks = readCachedCalendarWeeks()
-        if (weeks.isEmpty()) {
-            val bare = fetchCurrentWeek() ?: return emptyList()
-            bareBytes = bare
-            bareRef = NflWeekIndex.weekOf(bare.decodeToString())
-            weeks = NflWeekIndex.calendarWeeks(bare.decodeToString())
-            calendarRefreshed = true
-            if (weeks.isEmpty()) return emptyList()
-        }
-
-        var center = NflWeekIndex.weekOn(weeks, date)
-        if (center == null && !calendarRefreshed) {
-            val bare = fetchCurrentWeek() ?: return emptyList()
-            bareBytes = bare
-            bareRef = NflWeekIndex.weekOf(bare.decodeToString())
-            weeks = NflWeekIndex.calendarWeeks(bare.decodeToString())
-            center = NflWeekIndex.weekOn(weeks, date)
-        }
-        if (center == null) return emptyList()
+        val calendar = loadCalendar(date) ?: return emptyList()
+        val center = calendar.center ?: return emptyList()
+        val weeks = calendar.weeks
 
         val counts = mutableMapOf<String, Int>()
         for (week in NflWeekIndex.window(weeks, center, before, after)) {
-            for (day in daysForWeek(week.ref, forceRefresh, bareBytes, bareRef)) {
+            for (day in daysForWeek(week.ref, forceRefresh, calendar.bareBytes, calendar.bareRef)) {
                 counts[day.date] = (counts[day.date] ?: 0) + day.numberOfGames
             }
         }
@@ -319,6 +308,225 @@ internal class NflScoresRepositoryImpl(
             .sortedBy { (date, _) -> date }
             .map { (date, count) -> DateIndexEntry(date, count) }
     }
+
+    /**
+     * The season calendar and the week [date] sits in, reading the calendar from disk when there is one and
+     * from the current week's payload when there is not - the one shared acquisition [loadWeekGameDays] and
+     * [loadWeekWindow] both make, so the two can never disagree about which weeks exist. A null answer means
+     * no calendar could be read at all; a null center with weeks present means the date is past the last one.
+     */
+    private suspend fun loadCalendar(date: String): CalendarLoad? {
+        var bareBytes: ByteArray? = null
+        var bareRef: NflWeekRef? = null
+        var calendarRefreshed = false
+
+        var weeks = readCachedCalendarWeeks()
+        if (weeks.isEmpty()) {
+            val bare = fetchCurrentWeek() ?: return null
+            bareBytes = bare
+            bareRef = NflWeekIndex.weekOf(bare.decodeToString())
+            weeks = NflWeekIndex.calendarWeeks(bare.decodeToString())
+            calendarRefreshed = true
+            if (weeks.isEmpty()) return CalendarLoad(weeks, null, bareBytes, bareRef)
+        }
+
+        var center = NflWeekIndex.weekOn(weeks, date)
+        if (center == null && !calendarRefreshed) {
+            val bare = fetchCurrentWeek() ?: return null
+            bareBytes = bare
+            bareRef = NflWeekIndex.weekOf(bare.decodeToString())
+            weeks = NflWeekIndex.calendarWeeks(bare.decodeToString())
+            center = NflWeekIndex.weekOn(weeks, date)
+        }
+        return CalendarLoad(weeks, center, bareBytes, bareRef)
+    }
+
+    override suspend fun nflWeekWindow(
+        date: String,
+        weeksBefore: Int,
+        weeksAfter: Int,
+        forceRefresh: Boolean,
+    ): NflWeekWindow =
+        withContext(ioDispatcher) {
+            loadWeekWindow(date, weeksBefore, weeksAfter, forceRefresh)
+        }
+
+    /**
+     * The weeks around [date]'s week as calendar entries, each with its games read from the same cache entry
+     * the game-day index reads its days from.
+     *
+     * The current week is named from the clock, not from [date]: a caller extending past an edge asks about
+     * the edge week, and the week containing now does not move. Between weeks it is the next week to start.
+     * After the last indexed week there is no current week - the off season - and the window trails the last
+     * week instead, so the caller still has a last page to land on.
+     */
+    private suspend fun loadWeekWindow(
+        date: String,
+        weeksBefore: Int,
+        weeksAfter: Int,
+        forceRefresh: Boolean,
+    ): NflWeekWindow {
+        val before = weeksBefore.coerceAtLeast(0)
+        val after = weeksAfter.coerceAtLeast(0)
+
+        val calendar = loadCalendar(date) ?: return NflWeekWindow(emptyList(), null)
+        val weeks = calendar.weeks
+        if (weeks.isEmpty()) return NflWeekWindow(emptyList(), null)
+
+        val current = NflWeekIndex.weekAt(weeks, clock.now())?.ref?.toDomain()
+        val center = calendar.center ?: weeks.last()
+        val window =
+            if (calendar.center != null) {
+                NflWeekIndex.window(weeks, center, before, after)
+            } else {
+                NflWeekIndex.window(weeks, center, before, 0)
+            }
+
+        val infos = mutableListOf<NflWeekInfo>()
+        val gamesByWeek = mutableMapOf<String, List<Game>>()
+        for (week in window) {
+            val bytes = weekBytes(week.ref, forceRefresh, calendar.bareBytes, calendar.bareRef)
+            val info = week.toDomainInfo(bytes?.let { daysOf(it) } ?: emptyList())
+            infos += info
+            if (bytes != null) {
+                weekPageOf(week.ref, bytes, info.startDate)?.let { gamesByWeek[week.ref.cacheId] = it.games }
+            }
+        }
+        return NflWeekWindow(infos, current, gamesByWeek)
+    }
+
+    override suspend fun loadNflWeek(
+        weekId: NflWeekId,
+        today: String,
+        weekStart: String?,
+        weekEnd: String?,
+        forceRefresh: Boolean,
+    ): Loadable<NflWeekPage> =
+        withContext(ioDispatcher) {
+            val ref = weekId.toDataRef()
+            val cachedEntry = readWeekCache(ref)
+            val cachedPage = cachedEntry?.let { weekPageOf(ref, it.bytes, weekStart) }
+
+            if (!forceRefresh && cachedEntry != null && cachedPage != null) {
+                val now = clock.now()
+                val maxAge = weekMaxAge(cachedPage.games, now, today, weekStart, weekEnd)
+                if (!FreshnessPolicy.isStale(cachedEntry.fetchedAt, now, maxAge)) {
+                    return@withContext Loadable(cachedPage, Freshness.Fresh, null)
+                }
+            }
+
+            val fetched =
+                if (forceRefresh) {
+                    fetchWeek(ref)
+                } else {
+                    sharedWeekFetch(ref) { fetchWeek(ref) }
+                }
+            when (fetched) {
+                is WeekFetched.Body -> {
+                    val page = weekPageOf(ref, fetched.bytes, weekStart)
+                    if (page != null) {
+                        Loadable(page, Freshness.Fresh, fetched.localError)
+                    } else {
+                        fallBackWeek(cachedEntry, cachedPage, LoadError.Parse)
+                    }
+                }
+
+                is WeekFetched.Failed -> {
+                    fallBackWeek(cachedEntry, cachedPage, fetched.error)
+                }
+            }
+        }
+
+    private fun fallBackWeek(
+        cachedEntry: CachedWeek?,
+        cachedPage: NflWeekPage?,
+        error: LoadError,
+    ): Loadable<NflWeekPage> =
+        Loadable.from(
+            if (cachedEntry != null && cachedPage != null) Cached(cachedPage, cachedEntry.fetchedAt) else null,
+            FetchOutcome.Failed(error),
+        )
+
+    override suspend fun cachedNflWeek(weekId: NflWeekId): List<Game>? =
+        withContext(ioDispatcher) {
+            val ref = weekId.toDataRef()
+            readWeekCache(ref)?.let { entry -> weekPageOf(ref, entry.bytes, null)?.games }
+        }
+
+    /**
+     * How long a cached week is trusted: the day freshness policy over the week's games, bounded by the week
+     * index's day. The policy alone would never expire a finished past week; the bound is what lets a
+     * corrected score or a reschedule appear within a day, and it is the same bound the index already keeps.
+     */
+    private fun weekMaxAge(
+        games: List<Game>,
+        now: Instant,
+        today: String,
+        weekStart: String?,
+        weekEnd: String?,
+    ): Duration {
+        val relation =
+            when {
+                weekStart != null && weekEnd != null && today < weekStart -> DayRelation.Future
+                weekStart != null && weekEnd != null && today > weekEnd -> DayRelation.Past
+                weekStart != null && weekEnd != null -> DayRelation.Today
+                else -> relationOfGames(games, today)
+            }
+        val policy =
+            FreshnessPolicy.scoreDayMaxAge(
+                now = now,
+                slate = slateOfGames(games),
+                day = relation,
+                nextStartAt = nextStartOfGames(games, now),
+                timing = LeagueTiming.NFL,
+            )
+        return policy?.coerceAtMost(WEEK_MAX_AGE) ?: WEEK_MAX_AGE
+    }
+
+    /** Past, today's or future from the games' own Eastern days, for a caller holding no calendar range. */
+    private fun relationOfGames(
+        games: List<Game>,
+        today: String,
+    ): DayRelation {
+        if (games.isEmpty()) return DayRelation.Future
+        val days =
+            games.mapNotNull { game ->
+                game.startTimeUtc
+                    ?.toLocalDateTime(nflZone)
+                    ?.date
+                    ?.toString() ?: game.date.takeIf { it.length == 10 }
+            }
+        if (days.isEmpty()) return DayRelation.Today
+        return when {
+            days.all { it < today } -> DayRelation.Past
+            days.all { it > today } -> DayRelation.Future
+            else -> DayRelation.Today
+        }
+    }
+
+    /** A week body's games, read with the week's own first Eastern day as the fallback date for an undated event. */
+    private fun weekPageOf(
+        ref: NflWeekRef,
+        bytes: ByteArray,
+        weekStart: String?,
+    ): NflWeekPage? {
+        val parsed = NflScoreboardAdapter.parseScoreboard(bytes.decodeToString(), weekStart.orEmpty())
+        if (parsed !is ParseResult.Success) return null
+        return NflWeekPage(ref.toDomain(), parsed.value.games, parsed.value.droppedCount)
+    }
+
+    private fun NflCalendarWeek.toDomainInfo(gameDays: List<DateIndexEntry>): NflWeekInfo =
+        NflWeekInfo(
+            id = ref.toDomain(),
+            label = label,
+            startDate = start?.toLocalDateTime(nflZone)?.date?.toString(),
+            endDate = end?.toLocalDateTime(nflZone)?.date?.toString(),
+            gameDays = gameDays,
+        )
+
+    private fun NflWeekRef.toDomain(): NflWeekId = NflWeekId(seasonType, week)
+
+    private fun NflWeekId.toDataRef(): NflWeekRef = NflWeekRef(seasonType, week)
 
     /**
      * One week's game days: from a fresh cache copy when there is one, from the current week's payload when
@@ -333,20 +541,34 @@ internal class NflScoresRepositoryImpl(
         forceRefresh: Boolean,
         bareBytes: ByteArray?,
         bareRef: NflWeekRef?,
-    ): List<DateIndexEntry> {
+    ): List<DateIndexEntry> = weekBytes(ref, forceRefresh, bareBytes, bareRef)?.let { daysOf(it) } ?: emptyList()
+
+    /**
+     * One week's body: from a fresh cache copy when there is one, from the current week's payload when this
+     * very call fetched it for the calendar, and otherwise from the network - [daysForWeek]'s sources, handing
+     * back the bytes instead of the days read from them, because the week page reads the same entry's games.
+     *
+     * A week older than [WEEK_MAX_AGE] is refetched, and [forceRefresh] refetches regardless of age. A failed
+     * fetch falls back to whatever copy is on disk, stale or not, and to nothing when there is no copy, so one
+     * missing week never empties the window around it.
+     */
+    private suspend fun weekBytes(
+        ref: NflWeekRef,
+        forceRefresh: Boolean,
+        bareBytes: ByteArray?,
+        bareRef: NflWeekRef?,
+    ): ByteArray? {
         if (!forceRefresh) {
             val cached = readWeekCache(ref)
             if (cached != null && !FreshnessPolicy.isStale(cached.fetchedAt, clock.now(), WEEK_MAX_AGE)) {
-                daysOf(cached.bytes)?.let { return it }
+                if (daysOf(cached.bytes) != null) return cached.bytes
             }
         }
 
         // The current week's payload was fetched moments ago to read the calendar from, and filed under its
         // own week key by that fetch. Asking ESPN for the same week by seasontype and week would buy the
         // identical payload a second time, on the forced path above all.
-        if (bareBytes != null && bareRef == ref) {
-            return daysOf(bareBytes) ?: emptyList()
-        }
+        if (bareBytes != null && bareRef == ref) return bareBytes
 
         val fetched =
             if (forceRefresh) {
@@ -355,44 +577,61 @@ internal class NflScoresRepositoryImpl(
                 sharedWeekFetch(ref) { fetchWeek(ref) }
             }
         return when (fetched) {
-            is WeekFetched.Days -> fetched.days
-            is WeekFetched.Failed -> readWeekCache(ref)?.let { daysOf(it.bytes) } ?: emptyList()
+            is WeekFetched.Body -> fetched.bytes
+            is WeekFetched.Failed -> readWeekCache(ref)?.bytes
         }
     }
 
     /** The network half of a week load, with no cache decision and no exception for an ordinary failure. */
     private suspend fun fetchWeek(ref: NflWeekRef): WeekFetched {
         // The same answers-not-faults rule as the day path: a 429 and a blocked host are reported to the
-        // caller through the fallback, never thrown into a window that can still be answered from disk.
+        // caller through the fallback, never thrown into a window that can still be answered from disk. The
+        // reason rides along now because a week page, unlike a window, has somewhere to report one.
         val result =
             try {
                 api.weekScoreboard(ref.seasonType, ref.week)
-            } catch (_: RateLimited) {
-                return WeekFetched.Failed
-            } catch (_: EspnHostNotAllowedException) {
-                return WeekFetched.Failed
+            } catch (limited: RateLimited) {
+                return WeekFetched.Failed(LoadError.Http(status = 429, retryAfter = limited.retryAfter))
+            } catch (blocked: EspnHostNotAllowedException) {
+                return WeekFetched.Failed(LoadError.Blocked(blocked.host))
             }
 
-        if (result !is ApiResult.Success) return WeekFetched.Failed
-        val days =
-            when (val parsed = NflWeekIndex.gameDays(result.bytes.decodeToString())) {
-                is ParseResult.Success -> parsed.value
-                is ParseResult.Failure -> return WeekFetched.Failed
+        return when (result) {
+            is ApiResult.Success -> {
+                when (NflWeekIndex.gameDays(result.bytes.decodeToString())) {
+                    is ParseResult.Success -> {
+                        var localError: LoadError? = null
+                        try {
+                            val fetchedAt = clock.now()
+                            cache.put(CacheKey(CacheKind.NflWeek, ref.cacheId), result.bytes, fetchedAt)
+                            // Every week payload repeats the season calendar, so the copy just fetched is also
+                            // the calendar the next call reads without a request - when this payload actually
+                            // carries one. A payload without leagues must never overwrite a good calendar with
+                            // an unreadable one.
+                            if (NflWeekIndex.calendarWeeks(result.bytes.decodeToString()).isNotEmpty()) {
+                                cache.put(CacheKey(CacheKind.NflWeek, CALENDAR_CACHE_ID), result.bytes, fetchedAt)
+                            }
+                        } catch (_: IOException) {
+                            // The feed answered and the answer is good; the disk is what failed.
+                            localError = LoadError.Local
+                        }
+                        WeekFetched.Body(result.bytes, localError)
+                    }
+
+                    is ParseResult.Failure -> {
+                        WeekFetched.Failed(LoadError.Parse)
+                    }
+                }
             }
 
-        try {
-            val fetchedAt = clock.now()
-            cache.put(CacheKey(CacheKind.NflWeek, ref.cacheId), result.bytes, fetchedAt)
-            // Every week payload repeats the season calendar, so the copy just fetched is also the calendar
-            // the next call reads without a request - when this payload actually carries one. A payload
-            // without leagues must never overwrite a good calendar with an unreadable one.
-            if (NflWeekIndex.calendarWeeks(result.bytes.decodeToString()).isNotEmpty()) {
-                cache.put(CacheKey(CacheKind.NflWeek, CALENDAR_CACHE_ID), result.bytes, fetchedAt)
+            is ApiResult.HttpError -> {
+                WeekFetched.Failed(LoadError.Http(result.status))
             }
-        } catch (_: IOException) {
-            // The feed answered and the answer is good; the disk is what failed. The days still stand.
+
+            is ApiResult.NetworkError -> {
+                WeekFetched.Failed(LoadError.Network)
+            }
         }
-        return WeekFetched.Days(days)
     }
 
     /** One request per week, however many callers are waiting on it. The day path's [sharedFetch], for weeks. */
@@ -557,31 +796,6 @@ internal class NflScoresRepositoryImpl(
             }
         }
 
-    override suspend fun prefetchNeighborDays(
-        date: String,
-        today: String,
-        neighborDates: List<String>,
-    ): Unit =
-        withContext(ioDispatcher) {
-            val neighbors = neighborDates.distinct().filter { it != date }
-            // No index day to reach means nothing to warm. Falling back to the calendar days either side would
-            // fetch empty days the pager cannot swipe to, which is the waste this method exists to remove.
-            if (neighbors.isEmpty()) return@withContext
-            for (neighbor in neighbors) {
-                try {
-                    val cached = readCached(neighbor, today)
-                    if (cached != null && !isStale(cached, clock.now(), today)) continue
-                    // Through the shared flight, so a neighbor already being loaded does not get a second request.
-                    sharedFetch(neighbor) { fetch(neighbor, today) }
-                } catch (cancellation: CancellationException) {
-                    // Cancellation is the caller's decision, not a failure of speculative work.
-                    throw cancellation
-                } catch (_: Exception) {
-                    // Speculative work never surfaces.
-                }
-            }
-        }
-
     private suspend fun fetchAndStore(
         date: String,
         today: String,
@@ -674,19 +888,26 @@ internal class NflScoresRepositoryImpl(
     private fun nextStartOf(
         day: ScoreDay,
         now: Instant,
+    ): Instant? = nextStartOfGames(day.games, now)
+
+    private fun nextStartOfGames(
+        games: List<Game>,
+        now: Instant,
     ): Instant? =
-        day.games
+        games
             .asSequence()
             .filter { !isTerminal(it) && it.state !is GameState.Live }
             .mapNotNull { it.startTimeUtc }
             .filter { it > now }
             .minOrNull()
 
-    private fun slateOf(day: ScoreDay): DaySlate =
+    private fun slateOf(day: ScoreDay): DaySlate = slateOfGames(day.games)
+
+    private fun slateOfGames(games: List<Game>): DaySlate =
         DaySlate(
-            size = day.games.size,
-            live = day.games.count { !isTerminal(it) && it.state is GameState.Live },
-            finished = day.games.count(::isTerminal),
+            size = games.size,
+            live = games.count { !isTerminal(it) && it.state is GameState.Live },
+            finished = games.count(::isTerminal),
         )
 
     /** A renamed terminal token would otherwise look like a game still in progress. */
@@ -719,19 +940,31 @@ internal class NflScoresRepositoryImpl(
         val fetchedAt: Instant,
     )
 
+    /** The season calendar as one call acquired it, with the week the asked-for date sits in when there is one. */
+    private class CalendarLoad(
+        val weeks: List<NflCalendarWeek>,
+        val center: NflCalendarWeek?,
+        val bareBytes: ByteArray?,
+        val bareRef: NflWeekRef?,
+    )
+
     /**
      * What the network half of a week load found, before the caller's own cached copy is applied.
      *
-     * [Days] is what the week holds; [Failed] carries no reason because a week window has nowhere to report
-     * one - this method answers with whatever days exist, so a failure reads as "this week contributes
-     * nothing (new)".
+     * [Body] is the week's payload as the server sent it - the one cache entry both the game-day index and
+     * the week page read - with [Body.localError] naming a good answer that could not be written to disk.
+     * [Failed] carries the reason the feed could not answer, so a week page can fall back to its cached copy
+     * marked stale while a window simply gains nothing new from this week.
      */
     private sealed interface WeekFetched {
-        class Days(
-            val days: List<DateIndexEntry>,
+        class Body(
+            val bytes: ByteArray,
+            val localError: LoadError?,
         ) : WeekFetched
 
-        data object Failed : WeekFetched
+        class Failed(
+            val error: LoadError,
+        ) : WeekFetched
     }
 
     private companion object {

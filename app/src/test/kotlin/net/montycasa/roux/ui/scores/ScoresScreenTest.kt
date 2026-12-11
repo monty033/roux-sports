@@ -37,6 +37,8 @@ import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.GameId
 import net.montycasa.roux.domain.model.GameState
 import net.montycasa.roux.domain.model.League
+import net.montycasa.roux.domain.model.NflWeekId
+import net.montycasa.roux.domain.model.NflWeekInfo
 import net.montycasa.roux.domain.model.TeamKey
 import net.montycasa.roux.domain.model.TeamRef
 import net.montycasa.roux.domain.policy.FavoritesHint
@@ -115,6 +117,78 @@ class ScoresScreenTest {
     private val suppliedState = mutableStateOf(fresh)
     private val fontScale = mutableStateOf(1f)
 
+    /** An NFL game on [etDate], kicked off at [kickoffUtc] - filed under its Eastern day, which may be the day before in UTC. */
+    private fun nflWeekGame(
+        id: String,
+        etDate: String,
+        kickoffUtc: String,
+    ): Game =
+        game.copy(
+            id = GameId(League.NFL, id),
+            date = etDate,
+            home = TeamRef(TeamKey(League.NFL, "PHI"), name = "Philadelphia Eagles"),
+            away = TeamRef(TeamKey(League.NFL, "DAL"), name = "Dallas Cowboys"),
+            startTimeUtc = Instant.parse(kickoffUtc),
+        )
+
+    /** One held NFL week: Week 9 played Oct 22-26, Week 10 Oct 29-Nov 2, Week 11 Nov 5-9, all 2026. */
+    private fun nflWeek(
+        week: Int,
+        start: String,
+        end: String,
+        vararg days: Pair<String, Int>,
+    ): NflWeekInfo =
+        NflWeekInfo(
+            id = NflWeekId(2, week),
+            label = "Week $week",
+            startDate = start,
+            endDate = end,
+            gameDays = days.map { (date, count) -> DateIndexEntry(date, count) },
+        )
+
+    private fun nflTestWeeks(): List<NflWeekInfo> =
+        listOf(
+            nflWeek(9, "2026-10-21", "2026-10-27", "2026-10-22" to 1, "2026-10-25" to 16, "2026-10-26" to 1),
+            nflWeek(10, "2026-10-28", "2026-11-03", "2026-10-29" to 1, "2026-11-01" to 16, "2026-11-02" to 1),
+            nflWeek(11, "2026-11-04", "2026-11-10", "2026-11-05" to 1, "2026-11-08" to 16, "2026-11-09" to 1),
+        )
+
+    /** Week 10's slate: Thursday night, Sunday afternoon, Sunday night (01:20Z Monday) and Monday night, Eastern. */
+    private fun week10Games(): List<Game> =
+        listOf(
+            nflWeekGame("nfl-w10-thu", "2026-10-29", "2026-10-29T23:15:00Z"),
+            nflWeekGame("nfl-w10-sun", "2026-11-01", "2026-11-01T18:00:00Z"),
+            nflWeekGame("nfl-w10-sunnight", "2026-11-01", "2026-11-02T01:20:00Z"),
+            nflWeekGame("nfl-w10-mon", "2026-11-02", "2026-11-03T01:15:00Z"),
+        )
+
+    private fun nflWeekState(
+        weeks: List<NflWeekInfo>,
+        selectedKey: String,
+        rowsByWeek: Map<String, List<Game>>,
+        favoritesHint: FavoritesHint? = null,
+        offSeason: OffSeasonUi? = null,
+    ): ScoresUiState {
+        val selected = weeks.first { it.id.key == selectedKey }
+        return ScoresUiState(
+            selectedDate = selected.startDate ?: "2026-10-21",
+            today = "2026-10-27",
+            freshness = Freshness.Fresh,
+            loadedDate = selected.startDate,
+            rows = rowsByWeek[selectedKey].orEmpty(),
+            dateIndex = weeks.flatMap { it.gameDays },
+            rowsByWeek = rowsByWeek,
+            selectedLeagueId = "nfl",
+            selectedWeekId = selectedKey,
+            loadedWeekId = selectedKey,
+            nflWeeks = weeks,
+            favouritesOnly = false,
+            favoritesHint = favoritesHint,
+            favouriteTeams = setOf(TeamKey(League.NFL, "PHI")),
+            offSeason = offSeason,
+        )
+    }
+
     private fun launchScreen(
         state: ScoresUiState = fresh,
         onRefresh: () -> Unit = {},
@@ -144,186 +218,143 @@ class ScoresScreenTest {
     }
 
     /**
-     * Football pages are its game days: Thu to Sun to Mon directly, with no empty Friday or Saturday
-     * page between them, and the shelf arrow and the calendar dots read that same sparse index.
+     * Football pages are weeks: Thursday's, Sunday's and Monday's games sit on one page under their
+     * Eastern day headings - the Sunday-night game under Sunday, though its kickoff is stamped Monday in
+     * UTC - and a swipe moves week to week, as do the shelf arrows. The calendar dots stay on game days.
      */
     @Test
-    fun nflSwipesGoFromThursdayToSundayToMondayWithNoEmptyDayBetween() {
-        val thu = "2026-10-29"
-        val sun = "2026-11-01"
-        val mon = "2026-11-02"
-
-        fun nflGame(
-            gameDate: String,
-            id: String,
-        ): Game =
-            game.copy(
-                id = GameId(League.NFL, id),
-                date = gameDate,
-                home = TeamRef(TeamKey(League.NFL, "PHI"), name = "Philadelphia Eagles"),
-                away = TeamRef(TeamKey(League.NFL, "DAL"), name = "Dallas Cowboys"),
+    fun nflSwipesGoWeekToWeekWithAllItsGamesOnOnePage() {
+        val weeks = nflTestWeeks()
+        val games10 = week10Games()
+        val game11 = nflWeekGame("nfl-w11-thu", "2026-11-05", "2026-11-06T01:15:00Z")
+        val game9 = nflWeekGame("nfl-w9-thu", "2026-10-22", "2026-10-22T23:15:00Z")
+        val sunNight = games10.single { it.id.value == "nfl-w10-sunnight" }
+        val byWeek =
+            mapOf(
+                "2-9" to listOf(game9),
+                "2-10" to games10,
+                "2-11" to listOf(game11),
             )
-        val thuGame = nflGame(thu, "nfl-thu")
-        val sunGame = nflGame(sun, "nfl-sun")
-        val monGame = nflGame(mon, "nfl-mon")
-        val byDate = mapOf(thu to listOf(thuGame), sun to listOf(sunGame), mon to listOf(monGame))
         val picked = mutableListOf<String>()
-        val nflState =
-            ScoresUiState(
-                selectedDate = thu,
-                today = "2026-10-27",
-                freshness = Freshness.Fresh,
-                loadedDate = thu,
-                rows = listOf(thuGame),
-                dateIndex = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1)),
-                rowsByDate = byDate,
-                selectedLeagueId = "nfl",
-                favouritesOnly = false,
-            )
         launchScreen(
-            nflState,
-            onSelectDate = { pickedDate ->
-                picked += pickedDate
+            nflWeekState(weeks, "2-10", byWeek),
+            onSelectDate = { pickedKey ->
+                picked += pickedKey
+                val info = weeks.first { it.id.key == pickedKey }
                 suppliedState.value =
                     suppliedState.value.copy(
-                        selectedDate = pickedDate,
-                        loadedDate = pickedDate,
-                        rows = byDate[pickedDate].orEmpty(),
+                        selectedDate = info.startDate ?: pickedKey,
+                        selectedWeekId = pickedKey,
+                        loadedDate = info.startDate,
+                        loadedWeekId = pickedKey,
+                        rows = byWeek[pickedKey].orEmpty(),
                     )
             },
         )
-        rule.onNodeWithTag("scores.game.${thuGame.id.value}").assertIsDisplayed()
+        rule.onNodeWithText("Thursday, Oct 29").assertIsDisplayed()
+        rule.onNodeWithText("Sunday, Nov 1").assertIsDisplayed()
+        rule.onNodeWithText("Monday, Nov 2").assertIsDisplayed()
+        rule.onNodeWithTag("scores.game.nfl-w10-sunnight").assertIsDisplayed()
 
-        // The shelf's next arrow steps to the next game day, not to Friday.
+        // The Sunday-night game sits under Sunday: between Sunday's heading and Monday's, in that order.
+        val sundayHeading = rule.onNodeWithTag("scores.weekDay.2026-11-01").getUnclippedBoundsInRoot()
+        val mondayHeading = rule.onNodeWithTag("scores.weekDay.2026-11-02").getUnclippedBoundsInRoot()
+        val sunNightBounds = rule.onNodeWithTag("scores.game.${sunNight.id.value}").getUnclippedBoundsInRoot()
+        assertTrue("headings must run in day order", sundayHeading.top < mondayHeading.top)
+        assertTrue(
+            "the Sunday-night game must sit under Sunday",
+            sunNightBounds.top > sundayHeading.top && sunNightBounds.top < mondayHeading.top,
+        )
+        rule.onNodeWithText("Week 10").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Change date, Week 10").assertExists()
+
+        // The shelf's next arrow steps to the next week, not the next day.
         rule.onNodeWithTag("scores.next").performClick()
         rule.waitForIdle()
-        assertEquals(listOf(sun), picked)
-        rule.onNodeWithTag("scores.game.${sunGame.id.value}").assertIsDisplayed()
+        assertEquals(listOf("2-11"), picked)
+        rule.onNodeWithTag("scores.game.nfl-w11-thu").assertIsDisplayed()
+        rule.onNodeWithText("Week 11").assertIsDisplayed()
 
+        // Past the last week there is no page: swiping further changes nothing.
         rule.onRoot().performTouchInput { swipeLeft() }
         rule.waitForIdle()
-        assertEquals(listOf(sun, mon), picked)
-        rule.onNodeWithTag("scores.game.${monGame.id.value}").assertIsDisplayed()
-        rule.onNodeWithText("No games on Fri, Oct 30").assertDoesNotExist()
-        rule.onNodeWithText("No games on Sat, Oct 31").assertDoesNotExist()
-
-        // Past Monday there is no page: Friday and Saturday were never pages to land on.
-        rule.onRoot().performTouchInput { swipeLeft() }
-        rule.waitForIdle()
-        assertEquals(listOf(sun, mon), picked)
-
-        rule.onNodeWithTag("scores.dateLabel").performClick()
-        rule.waitForIdle()
-        rule.onNodeWithTag("calendar.dot.$mon", useUnmergedTree = true).assertExists()
-        rule.onNodeWithTag("calendar.dot.2026-10-30", useUnmergedTree = true).assertDoesNotExist()
-    }
-
-    /**
-     * When the index grows at the near end - the week before Thursday arriving while Thursday is on
-     * screen - the new days become pages without the visible page changing its date.
-     */
-    @Test
-    fun prependingGameDaysKeepsTheVisiblePageOnItsDate() {
-        val prevThu = "2026-10-22"
-        val prevSun = "2026-10-25"
-        val prevMon = "2026-10-26"
-        val thu = "2026-10-29"
-        val sun = "2026-11-01"
-        val mon = "2026-11-02"
-
-        fun nflGame(
-            gameDate: String,
-            id: String,
-        ): Game =
-            game.copy(
-                id = GameId(League.NFL, id),
-                date = gameDate,
-                home = TeamRef(TeamKey(League.NFL, "PHI"), name = "Philadelphia Eagles"),
-                away = TeamRef(TeamKey(League.NFL, "DAL"), name = "Dallas Cowboys"),
-            )
-        val prevMonGame = nflGame(prevMon, "nfl-prev-mon")
-        val thuGame = nflGame(thu, "nfl-thu")
-        val byDate =
-            mapOf(
-                prevThu to listOf(nflGame(prevThu, "nfl-prev-thu")),
-                prevSun to listOf(nflGame(prevSun, "nfl-prev-sun")),
-                prevMon to listOf(prevMonGame),
-                thu to listOf(thuGame),
-                sun to listOf(nflGame(sun, "nfl-sun")),
-                mon to listOf(nflGame(mon, "nfl-mon")),
-            )
-        val picked = mutableListOf<String>()
-        val nflState =
-            ScoresUiState(
-                selectedDate = thu,
-                today = "2026-10-27",
-                freshness = Freshness.Fresh,
-                loadedDate = thu,
-                rows = listOf(thuGame),
-                dateIndex = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1)),
-                rowsByDate = byDate,
-                selectedLeagueId = "nfl",
-                favouritesOnly = false,
-            )
-        launchScreen(
-            nflState,
-            onSelectDate = { pickedDate ->
-                picked += pickedDate
-                suppliedState.value =
-                    suppliedState.value.copy(
-                        selectedDate = pickedDate,
-                        loadedDate = pickedDate,
-                        rows = byDate[pickedDate].orEmpty(),
-                    )
-            },
-        )
-        rule.onNodeWithTag("scores.game.${thuGame.id.value}").assertIsDisplayed()
-
-        // The week before arrives at the front of the index while Thursday is on screen.
-        rule.runOnIdle {
-            suppliedState.value =
-                suppliedState.value.copy(
-                    dateIndex =
-                        listOf(
-                            DateIndexEntry(prevThu, 1),
-                            DateIndexEntry(prevSun, 16),
-                            DateIndexEntry(prevMon, 1),
-                        ) + suppliedState.value.dateIndex,
-                )
-        }
-        rule.waitForIdle()
-
-        // No pick was made for us, and Thursday is still the page on screen.
-        assertEquals(emptyList<String>(), picked)
-        rule.onNodeWithTag("scores.game.${thuGame.id.value}").assertIsDisplayed()
+        assertEquals(listOf("2-11"), picked)
 
         rule.onRoot().performTouchInput { swipeRight() }
         rule.waitForIdle()
-        assertEquals(listOf(prevMon), picked)
-        rule.onNodeWithTag("scores.game.${prevMonGame.id.value}").assertIsDisplayed()
+        assertEquals(listOf("2-11", "2-10"), picked)
+        rule.onNodeWithTag("scores.game.nfl-w10-thu").assertIsDisplayed()
+
+        // The calendar still dots game days only, and a pick lands on that date's week.
+        rule.onNodeWithTag("scores.dateLabel").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("calendar.dot.2026-10-29", useUnmergedTree = true).assertExists()
+        rule.onNodeWithTag("calendar.dot.2026-10-30", useUnmergedTree = true).assertDoesNotExist()
+        rule.onNodeWithTag("calendar.day.2026-10-22").performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("2-11", "2-10", "2-9"), picked)
+        rule.onNodeWithTag("scores.game.nfl-w9-thu").assertIsDisplayed()
     }
 
     /**
-     * The pages belong to the league: switching the routed league rebuilds them, so Thursday's next
-     * page is football's Sunday and never hockey's Friday, even when both leagues hold Thursday.
+     * When the window grows at the near end - the week before Week 10 arriving while Week 10 is on
+     * screen - the new week becomes a page without the visible page changing its week.
+     */
+    @Test
+    fun prependingAWeekKeepsTheVisiblePageOnItsWeek() {
+        val allWeeks = nflTestWeeks()
+        val thuGame = week10Games().first()
+        val prevGame = nflWeekGame("nfl-w9-thu", "2026-10-22", "2026-10-22T23:15:00Z")
+        val byWeek =
+            mapOf(
+                "2-9" to listOf(prevGame),
+                "2-10" to week10Games(),
+                "2-11" to listOf(nflWeekGame("nfl-w11-thu", "2026-11-05", "2026-11-06T01:15:00Z")),
+            )
+        val picked = mutableListOf<String>()
+        launchScreen(
+            nflWeekState(allWeeks.drop(1), "2-10", byWeek),
+            onSelectDate = { pickedKey ->
+                picked += pickedKey
+                suppliedState.value =
+                    suppliedState.value.copy(
+                        selectedWeekId = pickedKey,
+                        loadedWeekId = pickedKey,
+                        rows = byWeek[pickedKey].orEmpty(),
+                    )
+            },
+        )
+        rule.onNodeWithTag("scores.game.${thuGame.id.value}").assertIsDisplayed()
+
+        // The week before arrives at the front of the window while Week 10 is on screen.
+        rule.runOnIdle {
+            suppliedState.value = suppliedState.value.copy(nflWeeks = allWeeks)
+        }
+        rule.waitForIdle()
+
+        // No pick was made for us, and Week 10 is still the page on screen.
+        assertEquals(emptyList<String>(), picked)
+        rule.onNodeWithTag("scores.game.${thuGame.id.value}").assertIsDisplayed()
+        rule.onNodeWithText("Week 10").assertIsDisplayed()
+
+        rule.onRoot().performTouchInput { swipeRight() }
+        rule.waitForIdle()
+        assertEquals(listOf("2-9"), picked)
+        rule.onNodeWithTag("scores.game.${prevGame.id.value}").assertIsDisplayed()
+    }
+
+    /**
+     * The pages belong to the league: switching the routed league rebuilds them, so football's next
+     * page after Week 10 is Week 11 and never hockey's Friday, even when both leagues share a date.
      */
     @Test
     fun switchingLeagueRebuildsThePagerPagesForTheNewLeague() {
         val thu = "2026-10-29"
         val fri = "2026-10-30"
-        val sun = "2026-11-01"
-        val mon = "2026-11-02"
         val nhlThu =
             game.copy(
                 id = GameId(League.NHL, "nhl-thu"),
                 date = thu,
-            )
-        val nflThu =
-            game.copy(
-                id = GameId(League.NFL, "nfl-thu"),
-                date = thu,
-                home = TeamRef(TeamKey(League.NFL, "PHI"), name = "Philadelphia Eagles"),
-                away = TeamRef(TeamKey(League.NFL, "DAL"), name = "Dallas Cowboys"),
             )
         val picked = mutableListOf<String>()
         launchScreen(
@@ -342,27 +373,127 @@ class ScoresScreenTest {
         )
         rule.onNodeWithTag("scores.game.${nhlThu.id.value}").assertIsDisplayed()
 
+        val weeks = nflTestWeeks().drop(1)
+        val thuGame = week10Games().first()
         rule.runOnIdle {
             suppliedState.value =
-                ScoresUiState(
-                    selectedDate = thu,
-                    today = thu,
-                    freshness = Freshness.Fresh,
-                    loadedDate = thu,
-                    rows = listOf(nflThu),
-                    dateIndex = listOf(DateIndexEntry(thu, 1), DateIndexEntry(sun, 16), DateIndexEntry(mon, 1)),
-                    rowsByDate = mapOf(thu to listOf(nflThu)),
-                    selectedLeagueId = "nfl",
-                    favouritesOnly = false,
+                nflWeekState(
+                    weeks,
+                    "2-10",
+                    mapOf(
+                        "2-10" to week10Games(),
+                        "2-11" to listOf(nflWeekGame("nfl-w11-thu", "2026-11-05", "2026-11-06T01:15:00Z")),
+                    ),
                 )
         }
         rule.waitForIdle()
-        rule.onNodeWithTag("scores.game.${nflThu.id.value}").assertIsDisplayed()
+        rule.onNodeWithTag("scores.game.${thuGame.id.value}").assertIsDisplayed()
         rule.onNodeWithTag("scores.game.${nhlThu.id.value}").assertDoesNotExist()
 
         rule.onRoot().performTouchInput { swipeLeft() }
         rule.waitForIdle()
-        assertEquals(listOf(sun), picked)
+        assertEquals(listOf("2-11"), picked)
+    }
+
+    /**
+     * A week known to hold no games says so on its own page only; the neighbor week with games shows
+     * those games and never borrows the empty week's verdict.
+     */
+    @Test
+    fun anEmptyWeekShowsNoGamesThisWeekOnItsOwnPageOnly() {
+        val weeks = nflTestWeeks().drop(1)
+        val game11 = nflWeekGame("nfl-w11-thu", "2026-11-05", "2026-11-06T01:15:00Z")
+        val byWeek = mapOf("2-10" to emptyList<Game>(), "2-11" to listOf(game11))
+        val picked = mutableListOf<String>()
+        // The pick is recorded without updating the state, as in the day per-page tests: the neighbor
+        // page is composed while the selection still names the empty week, which is when a borrowed
+        // verdict would draw over its games.
+        launchScreen(
+            nflWeekState(weeks, "2-10", byWeek),
+            onSelectDate = { pickedKey -> picked += pickedKey },
+        )
+        rule.onNodeWithText("No games this week").assertIsDisplayed()
+        rule.onNodeWithTag("scores.emptyWeek").assertExists()
+        rule.onNodeWithText("No games on", substring = true).assertDoesNotExist()
+
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+
+        assertEquals(listOf("2-11"), picked)
+        rule.onNodeWithTag("scores.game.${game11.id.value}").assertIsDisplayed()
+        rule.onNodeWithText("No games this week").assertDoesNotExist()
+    }
+
+    /**
+     * The off-season card belongs to the week holding the last games; the neighbor week with games of
+     * its own shows them without the card over them.
+     */
+    @Test
+    fun weekOffSeasonCardDoesNotDrawOverNeighborWeekWithGames() {
+        val weeks = nflTestWeeks().take(2)
+        val lastGame = nflWeekGame("nfl-w9-mon", "2026-10-26", "2026-10-27T00:15:00Z").copy(state = GameState.Final)
+        val neighborGame = week10Games().first()
+        val byWeek = mapOf("2-9" to listOf(lastGame), "2-10" to listOf(neighborGame))
+        val picked = mutableListOf<String>()
+        launchScreen(
+            nflWeekState(
+                weeks,
+                "2-9",
+                byWeek,
+                offSeason = OffSeasonUi("2026-10-26", "2026-11-05", "2026"),
+            ),
+            onSelectDate = { pickedKey ->
+                picked += pickedKey
+                suppliedState.value =
+                    suppliedState.value.copy(
+                        selectedWeekId = pickedKey,
+                        loadedWeekId = pickedKey,
+                        rows = byWeek[pickedKey].orEmpty(),
+                    )
+            },
+        )
+        rule.onNodeWithTag("scores.offseason").assertIsDisplayed()
+
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+
+        assertEquals(listOf("2-10"), picked)
+        rule.onNodeWithTag("scores.game.${neighborGame.id.value}").assertIsDisplayed()
+        rule.onNodeWithTag("scores.offseason").assertDoesNotExist()
+    }
+
+    /**
+     * The no-favorite-games hint is the selected week's own verdict: a neighbor week holding a
+     * favorite's game shows that game without the hint.
+     */
+    @Test
+    fun weekNoFavouriteGamesHintDoesNotDrawOverNeighborWeek() {
+        val weeks = nflTestWeeks().drop(1)
+        val game11 = nflWeekGame("nfl-w11-thu", "2026-11-05", "2026-11-06T01:15:00Z")
+        val byWeek = mapOf("2-10" to emptyList<Game>(), "2-11" to listOf(game11))
+        val picked = mutableListOf<String>()
+        launchScreen(
+            nflWeekState(weeks, "2-10", byWeek, favoritesHint = FavoritesHint.NoFavouriteGames),
+            onSelectDate = { pickedKey ->
+                picked += pickedKey
+                suppliedState.value =
+                    suppliedState.value.copy(
+                        selectedWeekId = pickedKey,
+                        loadedWeekId = pickedKey,
+                        rows = byWeek[pickedKey].orEmpty(),
+                    )
+            },
+        )
+        val hint =
+            "Your favorite teams have no games this day. Choose NHL in the leagues drawer to see all games."
+        rule.onNodeWithText(hint).assertIsDisplayed()
+
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+
+        assertEquals(listOf("2-11"), picked)
+        rule.onNodeWithTag("scores.game.${game11.id.value}").assertIsDisplayed()
+        rule.onNodeWithText(hint).assertDoesNotExist()
     }
 
     @Test
