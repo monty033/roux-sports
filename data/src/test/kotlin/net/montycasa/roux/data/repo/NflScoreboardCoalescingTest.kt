@@ -8,14 +8,15 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import net.montycasa.roux.data.Fixtures
 import net.montycasa.roux.data.cache.ResponseCache
 import net.montycasa.roux.data.net.EspnApi
@@ -27,7 +28,6 @@ import net.montycasa.roux.data.nhl.NhlAdapter
 import net.montycasa.roux.data.nhl.ParseResult
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
-import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.repo.ScoresRepository
 import okio.FileSystem
@@ -35,6 +35,7 @@ import okio.Path.Companion.toPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -86,43 +87,6 @@ class NflScoreboardCoalescingTest {
         }
     }
 
-    /**
-     * The load each watch makes, counted where the watch calls it.
-     *
-     * Counting at the repository boundary is what makes the concurrent tests deterministic: the test can wait until
-     * every watch has entered `loadDay` before letting the first answer through, instead of hoping they overlap.
-     */
-    private class CountingRepository(
-        private val delegate: ScoresRepository,
-    ) : ScoresRepository {
-        val loads = AtomicInteger()
-
-        override suspend fun loadDay(
-            date: String,
-            today: String,
-        ): Loadable<ScoreDay> {
-            loads.incrementAndGet()
-            return delegate.loadDay(date, today)
-        }
-
-        override suspend fun refreshDay(
-            date: String,
-            today: String,
-        ): Loadable<ScoreDay> = delegate.refreshDay(date, today)
-
-        override suspend fun cachedDay(
-            date: String,
-            today: String,
-        ): ScoreDay? = delegate.cachedDay(date, today)
-
-        override suspend fun prefetchAdjacent(
-            date: String,
-            today: String,
-        ) = delegate.prefetchAdjacent(date, today)
-
-        override suspend fun openingNight(startDate: String): String? = delegate.openingNight(startDate)
-    }
-
     private fun nflFixture(name: String): ByteArray {
         val path = "/fx-nfl/$CAPTURE/$name"
         return NflScoreboardCoalescingTest::class.java
@@ -139,33 +103,25 @@ class NflScoreboardCoalescingTest {
      */
     private fun nfl(
         clock: Clock = FixedClock(NOW),
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
         responder: suspend MockRequestHandleScope.(requestNumber: Int) -> HttpResponseData,
     ): Harness {
         val requests = AtomicInteger()
+        // Ktor executes the engine on the engine config's dispatcher (real IO by default),
+        // bypassing any test scheduler the repository was handed. Pointing it at the same
+        // dispatcher as the repository is what makes advanceUntilIdle drive the handler
+        // itself, so callers are provably parked in the gated engine when the gate opens.
         val engine =
             MockEngine {
                 responder.invoke(this, requests.incrementAndGet())
-            }
+            }.also { it.config.dispatcher = ioDispatcher }
         val cache = ResponseCache(FileSystem.SYSTEM, temporaryFolder.root.absolutePath.toPath(), clock)
         val api = EspnApi(EspnHttpClientFactory.create(engine, "test-version"))
-        return Harness(nflScoresRepository(api, cache, clock, Dispatchers.IO), requests)
+        return Harness(nflScoresRepository(api, cache, clock, ioDispatcher), requests)
     }
 
     private fun MockRequestHandleScope.ok(body: ByteArray): HttpResponseData =
         respond(body, HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "application/json"))
-
-    private suspend fun awaitLoads(
-        counting: CountingRepository,
-        expected: Int,
-    ) {
-        withTimeout(10.seconds) {
-            while (counting.loads.get() < expected) delay(10)
-        }
-        // All watches have entered the load; a moment lets each pass its cache read and reach the gated request.
-        // Generous on purpose: a loader that arrives after the first answer starts its own flight, which is correct
-        // for a request that was not waiting, but would make this a test of scheduling rather than of coalescing.
-        delay(500)
-    }
 
     private fun parse(
         bytes: ByteArray,
@@ -173,19 +129,29 @@ class NflScoreboardCoalescingTest {
     ): ScoreDay = (NflScoreboardAdapter.parseScoreboard(bytes.decodeToString(), date) as ParseResult.Success).value
 
     @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun concurrentLoadsOfTheSameDayShareOneScoreboardRequest() =
-        runBlocking {
+        runTest {
+            // Callers and the repository's flight scope run on one test dispatcher, so nothing
+            // runs except when this test pumps the scheduler: there is no wall clock in the
+            // interleaving for a loaded suite to stretch. Advancing until idle runs the first
+            // caller onto its gated request and every later caller onto the flight serving it,
+            // parked there past its cache check, before the gate opens and the flight is
+            // forgotten. Entry counted at the repository boundary plus a 500ms sleep (the old
+            // awaitLoads) never proved that: a caller still before sharedFetch when the gate
+            // opened would legitimately start its own flight.
+            val dispatcher = StandardTestDispatcher(testScheduler)
             val gate = CompletableDeferred<Unit>()
             val harness =
-                nfl {
+                nfl(ioDispatcher = dispatcher) {
                     gate.await()
                     ok(liveBytes)
                 }
-            val counting = CountingRepository(harness.repository)
-            val runs = (1..WATCHES).map { async(Dispatchers.IO) { counting.loadDay(DAY, DAY) } }
+            val runs = (1..WATCHES).map { async(dispatcher) { harness.repository.loadDay(DAY, DAY) } }
 
-            awaitLoads(counting, WATCHES)
+            advanceUntilIdle()
             gate.complete(Unit)
+            advanceUntilIdle()
             val answers = runs.map { it.await() }
 
             assertEquals("N concurrent watch loads must cost one scoreboard request", 1, harness.requests.get())
@@ -225,20 +191,26 @@ class NflScoreboardCoalescingTest {
         }
 
     @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun concurrentLoadsOfDifferentDaysDoNotShare() =
-        runBlocking {
+        runTest {
+            // As above: advanceUntilIdle parks each day's flight on its own gated request
+            // before the gate opens, so the two flights provably overlap rather than merely
+            // both having entered loadDay within a 500ms sleep of each other.
+            val dispatcher = StandardTestDispatcher(testScheduler)
             val gate = CompletableDeferred<Unit>()
             val harness =
-                nfl {
+                nfl(ioDispatcher = dispatcher) {
                     gate.await()
                     ok(liveBytes)
                 }
-            val counting = CountingRepository(harness.repository)
-            val first = async(Dispatchers.IO) { counting.loadDay(DAY, DAY) }
-            val second = async(Dispatchers.IO) { counting.loadDay(NEXT_DAY, DAY) }
+            val first = async(dispatcher) { harness.repository.loadDay(DAY, DAY) }
+            val second = async(dispatcher) { harness.repository.loadDay(NEXT_DAY, DAY) }
 
-            awaitLoads(counting, 2)
+            advanceUntilIdle()
+            assertEquals("both days are in their gated requests before either answers", 2, harness.requests.get())
             gate.complete(Unit)
+            advanceUntilIdle()
             first.await()
             second.await()
 
@@ -246,19 +218,24 @@ class NflScoreboardCoalescingTest {
         }
 
     @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun aFailureReachesEveryWaiterAndIsNotRemembered() =
-        runBlocking {
+        runTest {
+            // As in concurrentLoadsOfTheSameDayShareOneScoreboardRequest: advancing until
+            // idle parks every waiter on the one flight before the gate opens, so the shared
+            // failure provably reaches waiters who were actually waiting on it.
+            val dispatcher = StandardTestDispatcher(testScheduler)
             val gate = CompletableDeferred<Unit>()
             val harness =
-                nfl {
+                nfl(ioDispatcher = dispatcher) {
                     gate.await()
                     respond("down", HttpStatusCode.InternalServerError)
                 }
-            val counting = CountingRepository(harness.repository)
-            val runs = (1..WATCHES).map { async(Dispatchers.IO) { counting.loadDay(DAY, DAY) } }
+            val runs = (1..WATCHES).map { async(dispatcher) { harness.repository.loadDay(DAY, DAY) } }
 
-            awaitLoads(counting, WATCHES)
+            advanceUntilIdle()
             gate.complete(Unit)
+            advanceUntilIdle()
             val answers = runs.map { it.await() }
 
             assertEquals("the failure was one shared request", 1, harness.requests.get())
@@ -269,34 +246,45 @@ class NflScoreboardCoalescingTest {
             }
 
             // Nothing was cached and nothing was remembered: the very next load asks the feed again.
-            val retried = harness.repository.loadDay(DAY, DAY)
+            val retriedRun = async(dispatcher) { harness.repository.loadDay(DAY, DAY) }
+            advanceUntilIdle()
+            val retried = retriedRun.await()
             assertEquals(LoadError.Http(status = 500), retried.error)
             assertEquals("a failure must not be shared beyond the waiters it happened to", 2, harness.requests.get())
         }
 
     @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun aCancelledWaiterDoesNotCancelTheSharedLoadForEveryoneElse() =
-        runBlocking {
+        runTest {
+            // The flight runs on the repository's own scope, here the same test dispatcher,
+            // so cancelling one caller leaves the flight scheduled and gated. Advancing
+            // until idle after the cancel runs the cancelled caller to completion while the
+            // flight is still parked in the engine; advancing again after the survivor
+            // arrives parks the survivor on that same flight, past its cache check, before
+            // the gate opens. The old entry-count-plus-sleep only hoped the survivor had
+            // joined before the flight could be forgotten.
+            val dispatcher = StandardTestDispatcher(testScheduler)
             val gate = CompletableDeferred<Unit>()
-            val started = CompletableDeferred<Unit>()
             val harness =
-                nfl { number ->
-                    if (number == 1) started.complete(Unit)
+                nfl(ioDispatcher = dispatcher) {
                     gate.await()
                     ok(liveBytes)
                 }
-            val counting = CountingRepository(harness.repository)
 
             // The first watch starts the shared load, then is cancelled while its request is in flight.
-            val cancelled = launch(Dispatchers.IO) { counting.loadDay(DAY, DAY) }
-            withTimeout(10.seconds) { started.await() }
-            cancelled.cancelAndJoin()
-            assertEquals("the cancelled watch did start the load", 1, counting.loads.get())
+            val cancelled = launch(dispatcher) { harness.repository.loadDay(DAY, DAY) }
+            advanceUntilIdle()
+            assertEquals("the cancelled watch did start the load", 1, harness.requests.get())
+            cancelled.cancel()
+            advanceUntilIdle()
+            assertTrue("the cancelled watch finished while the shared load is still in flight", cancelled.isCompleted)
 
             // A second watch arrives and joins the load the first one left behind.
-            val survivor = async(Dispatchers.IO) { counting.loadDay(DAY, DAY) }
-            awaitLoads(counting, 2)
+            val survivor = async(dispatcher) { harness.repository.loadDay(DAY, DAY) }
+            advanceUntilIdle()
             gate.complete(Unit)
+            advanceUntilIdle()
 
             val answer = survivor.await()
             assertEquals("the shared request was not restarted for the survivor", 1, harness.requests.get())
@@ -305,15 +293,19 @@ class NflScoreboardCoalescingTest {
         }
 
     @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun aForcedRefreshDoesNotWaitBehindASharedLoad() =
-        runBlocking {
+        runTest {
+            // Advancing until idle parks the watch's flight on its gated request, then runs
+            // the refresh to completion while that gate is still closed: completion before
+            // the gate opens is the deterministic form of the old withTimeoutOrNull(5.seconds)
+            // on a real dispatcher, with no wall clock for a loaded suite to stretch.
+            val dispatcher = StandardTestDispatcher(testScheduler)
             val gate = CompletableDeferred<Unit>()
-            val started = CompletableDeferred<Unit>()
             val harness =
-                nfl { number ->
+                nfl(ioDispatcher = dispatcher) { number ->
                     when (number) {
                         1 -> {
-                            started.complete(Unit)
                             gate.await()
                             ok(liveBytes)
                         }
@@ -323,19 +315,25 @@ class NflScoreboardCoalescingTest {
                         }
                     }
                 }
-            val counting = CountingRepository(harness.repository)
 
             // A watch's load is in flight, holding the first (7-3) scoreboard.
-            val watch = async(Dispatchers.IO) { counting.loadDay(DAY, DAY) }
-            withTimeout(10.seconds) { started.await() }
+            val watch = async(dispatcher) { harness.repository.loadDay(DAY, DAY) }
+            advanceUntilIdle()
 
             // The user pulls to refresh: it must see the second (17-3) scoreboard, not wait for the watch's request.
-            val refreshed = withTimeoutOrNull(5.seconds) { counting.refreshDay(DAY, DAY) }
+            val refreshedRun = async(dispatcher) { harness.repository.refreshDay(DAY, DAY) }
+            advanceUntilIdle()
+            assertTrue(
+                "a forced refresh must not be swallowed by an in-flight non-forced load",
+                refreshedRun.isCompleted,
+            )
+            val refreshed = refreshedRun.await()
             gate.complete(Unit)
+            advanceUntilIdle()
             watch.await()
 
             assertNotNull("a forced refresh must not be swallowed by an in-flight non-forced load", refreshed)
-            assertNull(refreshed!!.error)
+            assertNull(refreshed.error)
             assertEquals(
                 "the refresh carries the answer fetched for it, not the one already in flight",
                 parse(laterBytes, DAY),
@@ -350,10 +348,19 @@ class NflScoreboardCoalescingTest {
      * decision with its own measurement, and this test is the reminder that it did not happen by accident.
      */
     @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun concurrentHockeyLoadsAreNotCoalescedByFootballsChange() =
-        runBlocking {
+        runTest {
+            // Hockey has no flight to join, so the overlap proof is the engine count itself:
+            // advancing until idle runs both callers into the gated engine, and asserting two
+            // requests before the gate opens proves they were in flight at the same time and
+            // still made separate requests. The old entry count plus 500ms sleep could pass
+            // with merely sequential loads.
+            val dispatcher = StandardTestDispatcher(testScheduler)
             val gate = CompletableDeferred<Unit>()
             val requests = AtomicInteger()
+            // As in nfl(): the engine runs on its config dispatcher, so point that at the
+            // test dispatcher or the handler bypasses the scheduler advanceUntilIdle pumps.
             val engine =
                 MockEngine {
                     val requested = it.url.encodedPath.substringAfterLast('/')
@@ -364,16 +371,17 @@ class NflScoreboardCoalescingTest {
                         HttpStatusCode.OK,
                         headersOf(HttpHeaders.ContentType, "application/json"),
                     )
-                }
+                }.also { it.config.dispatcher = dispatcher }
             val clock = FixedClock(NOW)
             val cache = ResponseCache(FileSystem.SYSTEM, temporaryFolder.root.absolutePath.toPath(), clock)
             val api = NhlApi(NhlHttpClientFactory.create(engine, "test-version"))
-            val repository = ScoresRepositoryImpl(api, NhlAdapter, cache, clock, Dispatchers.IO)
-            val counting = CountingRepository(repository)
+            val repository = ScoresRepositoryImpl(api, NhlAdapter, cache, clock, dispatcher)
 
-            val runs = (1..2).map { async(Dispatchers.IO) { counting.loadDay(NHL_DATE, NHL_DATE) } }
-            awaitLoads(counting, 2)
+            val runs = (1..2).map { async(dispatcher) { repository.loadDay(NHL_DATE, NHL_DATE) } }
+            advanceUntilIdle()
+            assertEquals("both hockey loads are in the engine before either answers", 2, requests.get())
             gate.complete(Unit)
+            advanceUntilIdle()
             val answers = runs.map { it.await() }
 
             assertEquals("hockey keeps its own request per load until it is deliberately changed", 2, requests.get())
