@@ -490,6 +490,171 @@ class ScoresScreenTest {
     }
 
     @Test
+    fun theOffSeasonCardDoesNotDrawOverANeighborWithGames() {
+        // The selected day is the last game day, so its card is drawn there. The neighbor is a regular
+        // day with its own cached games, so mid-swipe it must show those games without the card over them.
+        val lastDate = "2026-06-14"
+        val neighborDate = "2026-06-15"
+        val lastGame =
+            game.copy(id = GameId(League.NHL, "2025030411"), date = lastDate, state = GameState.Final)
+        val neighborGame =
+            game.copy(id = GameId(League.NHL, "2026061501"), date = neighborDate, state = GameState.Final)
+        val seeded =
+            ScoresUiState(
+                selectedDate = lastDate,
+                today = "2026-07-20",
+                freshness = Freshness.Fresh,
+                loadedDate = lastDate,
+                rows = listOf(lastGame),
+                dateIndex = listOf(DateIndexEntry(lastDate, 1), DateIndexEntry(neighborDate, 1)),
+                rowsByDate = mapOf(lastDate to listOf(lastGame), neighborDate to listOf(neighborGame)),
+                offSeason = OffSeasonUi(lastDate, "2026-09-19", "2025–26"),
+                favouritesOnly = false,
+            )
+        val picked = mutableListOf<String>()
+        launchScreen(seeded, onSelectDate = { picked += it })
+        rule.onNodeWithTag("scores.offseason").assertIsDisplayed()
+
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+
+        assertEquals(listOf(neighborDate), picked)
+        rule.onNodeWithTag("scores.game.${neighborGame.id.value}").assertIsDisplayed()
+        rule.onNodeWithTag("scores.offseason").assertDoesNotExist()
+    }
+
+    @Test
+    fun noFavoriteGamesHintDoesNotDrawOverANeighborWithGames() {
+        // The selected day has no favorite games, so it claims the hint there. The neighbor has a cached
+        // favorite game of its own, so mid-swipe it must show that game without the selected day's hint.
+        val selectedDate = "2025-10-25"
+        val neighborDate = "2025-10-26"
+        val neighborGame =
+            game.copy(id = GameId(League.NHL, "2025020124"), date = neighborDate)
+        val seeded =
+            ScoresUiState(
+                selectedDate = selectedDate,
+                today = selectedDate,
+                freshness = Freshness.Fresh,
+                loadedDate = selectedDate,
+                rows = emptyList(),
+                dateIndex = listOf(DateIndexEntry(selectedDate, 2), DateIndexEntry(neighborDate, 1)),
+                rowsByDate =
+                    mapOf(selectedDate to emptyList(), neighborDate to listOf(neighborGame)),
+                favoritesHint = FavoritesHint.NoFavouriteGames,
+                favouriteTeams = setOf(TeamKey(League.NHL, "TOR")),
+            )
+        val picked = mutableListOf<String>()
+        val hint =
+            "Your favorite teams have no games this day. Choose NHL in the leagues drawer to see all games."
+        launchScreen(seeded, onSelectDate = { picked += it })
+        rule.onNodeWithText(hint).assertIsDisplayed()
+
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+
+        assertEquals(listOf(neighborDate), picked)
+        rule.onNodeWithTag("scores.game.${neighborGame.id.value}").assertIsDisplayed()
+        rule.onNodeWithText(hint).assertDoesNotExist()
+    }
+
+    @Test
+    fun anUncachedNeighborDoesNotClaimTheOffSeasonCard() {
+        // The neighbor was never loaded this session, so nothing is known about it: it must not borrow
+        // the selected last game day's card while the swipe is in flight.
+        val lastDate = "2026-06-14"
+        val neighborDate = "2026-06-15"
+        val lastGame =
+            game.copy(id = GameId(League.NHL, "2025030411"), date = lastDate, state = GameState.Final)
+        val seeded =
+            ScoresUiState(
+                selectedDate = lastDate,
+                today = "2026-07-20",
+                freshness = Freshness.Fresh,
+                loadedDate = lastDate,
+                rows = listOf(lastGame),
+                dateIndex = listOf(DateIndexEntry(lastDate, 1), DateIndexEntry(neighborDate, 1)),
+                rowsByDate = mapOf(lastDate to listOf(lastGame)),
+                offSeason = OffSeasonUi(lastDate, "2026-09-19", "2025–26"),
+                favouritesOnly = false,
+            )
+        val picked = mutableListOf<String>()
+        launchScreen(seeded, onSelectDate = { picked += it })
+        rule.onNodeWithTag("scores.offseason").assertIsDisplayed()
+
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+
+        assertEquals(listOf(neighborDate), picked)
+        rule.onNodeWithTag("scores.offseason").assertDoesNotExist()
+    }
+
+    @Test
+    fun anUncachedNeighborDoesNotClaimTheNoFavoriteGamesHint() {
+        // Same unknown neighbor, for the favorites hint: the selected day's verdict is not the neighbor's.
+        val selectedDate = "2025-10-25"
+        val neighborDate = "2025-10-26"
+        val seeded =
+            ScoresUiState(
+                selectedDate = selectedDate,
+                today = selectedDate,
+                freshness = Freshness.Fresh,
+                loadedDate = selectedDate,
+                rows = emptyList(),
+                dateIndex = listOf(DateIndexEntry(selectedDate, 2), DateIndexEntry(neighborDate, 1)),
+                rowsByDate = mapOf(selectedDate to emptyList()),
+                favoritesHint = FavoritesHint.NoFavouriteGames,
+                favouriteTeams = setOf(TeamKey(League.NHL, "TOR")),
+            )
+        val picked = mutableListOf<String>()
+        val hint =
+            "Your favorite teams have no games this day. Choose NHL in the leagues drawer to see all games."
+        launchScreen(seeded, onSelectDate = { picked += it })
+        rule.onNodeWithText(hint).assertIsDisplayed()
+
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+
+        assertEquals(listOf(neighborDate), picked)
+        rule.onNodeWithText(hint).assertDoesNotExist()
+        rule.onNodeWithText("No games on", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun pickTeamsHintShowsOnEveryPage() {
+        // No favorites are picked on any day, so this hint is screen-wide by nature: it belongs on the
+        // neighbor page too, unlike the per-day hints above.
+        val selectedDate = "2025-10-25"
+        val neighborDate = "2025-10-26"
+        val neighborGame =
+            game.copy(id = GameId(League.NHL, "2025020124"), date = neighborDate)
+        val seeded =
+            ScoresUiState(
+                selectedDate = selectedDate,
+                today = selectedDate,
+                freshness = Freshness.Fresh,
+                loadedDate = selectedDate,
+                rows = listOf(game),
+                dateIndex = listOf(DateIndexEntry(selectedDate, 1), DateIndexEntry(neighborDate, 1)),
+                rowsByDate =
+                    mapOf(selectedDate to listOf(game), neighborDate to listOf(neighborGame)),
+                favoritesHint = FavoritesHint.PickTeams,
+                favouritesOnly = false,
+            )
+        val picked = mutableListOf<String>()
+        val hint = "You haven’t picked favorite teams yet. Choose teams in the Teams tab."
+        launchScreen(seeded, onSelectDate = { picked += it })
+        rule.onNodeWithText(hint).assertIsDisplayed()
+
+        rule.onRoot().performTouchInput { swipeLeft() }
+        rule.waitForIdle()
+
+        assertEquals(listOf(neighborDate), picked)
+        rule.onNodeWithTag("scores.game.${neighborGame.id.value}").assertIsDisplayed()
+        rule.onNodeWithText(hint).assertIsDisplayed()
+    }
+
+    @Test
     fun offSeasonCardNamesTheSeasonAndTheNextGamesAboveTheLastGames() {
         launchScreen(offSeasonCard)
 

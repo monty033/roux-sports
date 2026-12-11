@@ -289,13 +289,43 @@ fun ScoresScreen(
                     val pageKnownEmpty =
                         pageRows.isEmpty() &&
                             ((rowsAreThisPage && !missing) || (pageDate != null && state.rowsByDate.containsKey(pageDate)))
+                    // The card is this page's own when the page is the last games, opening night, or a known dark
+                    // day between them: OffSeasonUi carries those bounds, so the page needs no new state to tell.
+                    val pageDark =
+                        offSeason != null &&
+                            pageKnownEmpty &&
+                            pageDate != null &&
+                            pageDate > offSeason.lastGameDate &&
+                            (offSeason.nextGameDate == null || pageDate < offSeason.nextGameDate)
+                    val pageOffSeason =
+                        offSeason?.takeIf { season ->
+                            pageDark || pageDate == season.lastGameDate || pageDate == season.openingNight?.date
+                        }
+                    // PickTeams is the same on every day - no favourites are picked - so it stays screen-wide.
+                    // NoFavouriteGames is this page's own filtered rows, claimed only by a known-empty page
+                    // outside the all-games finals window; an unknown neighbor claims nothing.
+                    val pageAllGames = offSeason != null && (pageDark || pageDate == offSeason.lastGameDate)
+                    val pageFavoritesHint =
+                        when (state.favoritesHint) {
+                            FavoritesHint.PickTeams -> {
+                                FavoritesHint.PickTeams
+                            }
+
+                            FavoritesHint.NoFavouriteGames -> {
+                                if (pageKnownEmpty && !pageAllGames) FavoritesHint.NoFavouriteGames else null
+                            }
+
+                            null -> {
+                                null
+                            }
+                        }
                     val pageEmptyDark =
                         offSeason != null &&
                             pageKnownEmpty &&
                             pageDate != offSeason.lastGameDate &&
                             pageDate != offSeason.openingNight?.date &&
-                            state.favoritesHint != FavoritesHint.NoFavouriteGames
-                    val pageEmptyDate = pageKnownEmpty && state.favoritesHint != FavoritesHint.NoFavouriteGames
+                            pageFavoritesHint != FavoritesHint.NoFavouriteGames
+                    val pageEmptyDate = pageKnownEmpty && pageFavoritesHint != FavoritesHint.NoFavouriteGames
                     val pageDateLabel = pageDate?.let { LocalDate.parse(it).format(formatter) }.orEmpty()
                     // The indicator belongs to the page you are looking at, and only while that same day is being
                     // refreshed. A neighbour page loading in the background used to paint a spinner on whatever page
@@ -337,10 +367,10 @@ fun ScoresScreen(
                                         }
                                     }
                                 } else {
-                                    offSeason?.let { season ->
+                                    pageOffSeason?.let { season ->
                                         item { OffSeasonCard(season, formatter) }
                                     }
-                                    state.favoritesHint?.let { hint ->
+                                    pageFavoritesHint?.let { hint ->
                                         item {
                                             Text(
                                                 stringResource(
