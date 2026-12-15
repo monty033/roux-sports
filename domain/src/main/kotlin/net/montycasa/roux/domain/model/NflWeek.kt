@@ -61,6 +61,25 @@ data class NflWeekPage(
 )
 
 /**
+ * One of this calendar's postseason weeks, identified by its calendar [label] rather than its week number -
+ * the numbers shift between years (2025's Pro Bowl week pushes the Super Bowl to 5), so the label is the
+ * only stable name a round has.
+ *
+ * [games] is null when the week could not be read at all: no fresh copy arrived and no cached copy exists.
+ * That round is unavailable, and every other week still renders. An empty but non-null list is a week that
+ * was read and holds no games. The Pro Bowl week is excluded before this type is built: it is not a bracket
+ * round, and asking for it would spend a request on an exhibition. Season types other than postseason never
+ * appear here.
+ */
+data class NflPostseasonWeek(
+    val id: NflWeekId,
+    val label: String? = null,
+    val startDate: String? = null,
+    val endDate: String? = null,
+    val games: List<Game>? = null,
+)
+
+/**
  * The weeks around a center week, fetched or read from cache, with the games each of them holds.
  *
  * [weeks] is in calendar order - preseason, regular season, then postseason, each in its own order, so a

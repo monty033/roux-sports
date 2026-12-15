@@ -3,10 +3,14 @@ package net.montycasa.roux.domain.repo
 import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.DateIndexEntry
 import net.montycasa.roux.domain.model.Game
+import net.montycasa.roux.domain.model.NflBracket
+import net.montycasa.roux.domain.model.NflPostseasonWeek
+import net.montycasa.roux.domain.model.NflStandingTable
 import net.montycasa.roux.domain.model.NflWeekId
 import net.montycasa.roux.domain.model.NflWeekPage
 import net.montycasa.roux.domain.model.NflWeekWindow
 import net.montycasa.roux.domain.model.ScoreDay
+import net.montycasa.roux.domain.policy.NflBracketAssembly
 
 /**
  * Reads one day's scoreboard, preferring the cache and falling back to the network.
@@ -166,4 +170,53 @@ interface ScoresRepository {
      * disk that holds no games, null is a week nobody has read.
      */
     suspend fun cachedNflWeek(weekId: NflWeekId): List<Game>? = null
+
+    /**
+     * This calendar's postseason weeks, in calendar order, each named by its calendar label.
+     *
+     * The weeks are the calendar's postseason entries - Wild Card through Super Bowl - with the Pro Bowl
+     * week excluded where a calendar carries one, so no request is spent on it and no bracket round is ever
+     * read off a week number: the numbers shift between calendar shapes (2025's Super Bowl is week 5, under
+     * a Pro Bowl at 4), and the label is the only stable name a round has. [today] is the caller's ISO day;
+     * it anchors which calendar is read, the current season's, since the week scoreboard ignores any season
+     * asked for.
+     *
+     * Each week is read exactly as [loadNflWeek] reads it: the same per-week cache entry the week pages use,
+     * so a week already cached for a week page costs no request here, and a cold load costs one request per
+     * week - shared with any week page asking for the same week at the same moment - plus the one calendar
+     * request a cold cache needs to learn which weeks exist. [forceRefresh] refetches every week regardless
+     * of freshness, as a pull does. A week that cannot be read, fresh or from cache, comes back with null
+     * games rather than failing the list: its round is unavailable and the rest still render. No calendar at
+     * all - nothing cached and the feed unreachable - answers an empty list.
+     *
+     * The default answers empty so implementations without a postseason (hockey) stay untouched.
+     */
+    suspend fun loadNflPostseasonWeeks(
+        today: String,
+        forceRefresh: Boolean = false,
+    ): List<NflPostseasonWeek> = emptyList()
+
+    /**
+     * The playoff bracket assembled from [loadNflPostseasonWeeks] joined with [standings].
+     *
+     * [standings] is the conference tables as the standings read states them - from its cache when fresh,
+     * stale-marked beside its own error when not - and assembly takes them as given: it invents no seed or
+     * conference the tables do not state. The bracket itself carries no freshness of its own; a round whose
+     * week could not be read is unavailable inside it, and a screen that needs to say the picture is stale
+     * reads that from the standings load it already shows. Before any postseason club is named the bracket
+     * is projected from the standings' seeds; see `NflBracketAssembly`.
+     *
+     * The default body assembles over [loadNflPostseasonWeeks], so an implementation with weeks (football)
+     * gets the bracket by overriding only that read, and one without (hockey) answers the empty bracket this
+     * produces from no weeks - its behavior is unchanged because it never asks.
+     */
+    suspend fun loadNflBracket(
+        today: String,
+        standings: List<NflStandingTable>,
+        forceRefresh: Boolean = false,
+    ): NflBracket =
+        NflBracketAssembly.assemble(
+            loadNflPostseasonWeeks(today, forceRefresh),
+            standings,
+        )
 }
