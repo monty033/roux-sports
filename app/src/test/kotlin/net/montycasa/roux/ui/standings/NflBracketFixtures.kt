@@ -149,7 +149,6 @@ internal object NflBracketFixtures {
                 },
         )
 
-    /** December: no postseason club named yet, so the seeds make the Wild Card pairings and everything after is TBD. */
     /**
      * One finished Wild Card game: both clubs named by seed, a final score and the winner from it. Used by
      * the mid-playoff fixture, where the Wild Card round is behind us and must still draw in full.
@@ -193,6 +192,7 @@ internal object NflBracketFixtures {
             wildCardFinal(conference, 4, 5, "4019000${firstId + 2}", 20, 27, "2027-01-18T01:00:00Z"),
         )
 
+    /** December: no postseason club named yet, so the seeds make the Wild Card pairings and everything after is TBD. */
     fun projected(): NflBracket =
         NflBracket(
             projected = true,
