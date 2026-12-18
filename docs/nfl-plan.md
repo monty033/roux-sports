@@ -544,4 +544,10 @@ replaced by these decisions:
    are read through the week pages' own cache entries and freshness, so a week already cached costs the
    bracket nothing and a cold load costs one request per week. Nothing polls beyond what those reads
    already do.
+
+**D12 shipped (PR 2 of 2, 2026-12-18):** the Bracket tab is the fourth tab on the NFL standings screen - AFC, then
+NFC, then the Super Bowl - showing the seeds and their projected pairings (the 1 seed's bye stated) before the
+playoffs, the real rounds during them, TBD placeholders for rounds still to come, and a game with a feed id tapping
+through to the existing NFL game page. The postseason weeks now load concurrently, still exactly one request per
+week; the conference switcher is hidden on this tab because it shows both conferences at once.
 D13. Live capture window — recommend Sunday 2026-11-22 13:00 ET, with Thursday 2026-11-19 as the fallback dry run of the capture script.
