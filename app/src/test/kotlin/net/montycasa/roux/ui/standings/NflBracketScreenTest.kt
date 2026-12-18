@@ -9,8 +9,10 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -83,10 +85,32 @@ class NflBracketScreenTest {
         rule.onNodeWithTag("nfl.bracket.projected.round.NFC").assertExists()
         rule.onAllNodesWithTag("nfl.bracket.projected.row").assertCountEquals(0)
 
+        // The shape is the round's, per conference: three Wild Card pairings, then 2, 1 and the Super Bowl.
+        (0..2).forEach { index ->
+            rule.onNodeWithTag("nfl.bracket.matchup.WILD_CARD.AFC.$index").assertExists()
+            rule.onNodeWithTag("nfl.bracket.matchup.WILD_CARD.NFC.$index").assertExists()
+        }
+        rule.onNodeWithTag("nfl.bracket.matchup.WILD_CARD.AFC.3").assertDoesNotExist()
+        rule.onNodeWithTag("nfl.bracket.matchup.DIVISIONAL.AFC.1").assertExists()
+        rule.onNodeWithTag("nfl.bracket.matchup.DIVISIONAL.AFC.2").assertDoesNotExist()
+        rule.onNodeWithTag("nfl.bracket.matchup.CONFERENCE_CHAMPIONSHIP.NFC.0").assertExists()
+        rule.onNodeWithTag("nfl.bracket.game.proj-sb-1").assertExists()
+
         // And no projected row is a control: there is no feed game behind it.
         rule.onNodeWithTag("nfl.bracket.matchup.WILD_CARD.AFC.0").assertHasNoClickAction()
         rule.onNodeWithTag("nfl.bracket.matchup.WILD_CARD.NFC.2").assertHasNoClickAction()
         assertNull(roleOf("nfl.bracket.matchup.WILD_CARD.AFC.0"))
+    }
+
+    @Test
+    fun aFeedPlaceholderWithTbdSidesIsNotAButton() {
+        launch(NflBracketFixtures.projected())
+
+        // The Super Bowl placeholder is a real feed game - it has an id - but it names nobody, so it opens
+        // nothing and announces as plain text.
+        rule.onNodeWithTag("nfl.bracket.game.proj-sb-1").assertHasNoClickAction()
+        assertNull(roleOf("nfl.bracket.game.proj-sb-1"))
+        assertEquals("To be decided", descriptionOf("nfl.bracket.game.proj-sb-1"))
     }
 
     @Test
@@ -125,10 +149,9 @@ class NflBracketScreenTest {
         val announced = textsOf("nfl.bracket.game.401900012")
         assertTrue("the announced kickoff is drawn: $announced", announced.contains("Sunday 4:00 PM"))
 
-        // A real game whose kickoff is not announced says TBD for the date, with no invented time. Both sides are
-        // TBD here too, so the row says it three times: two sides and the date.
+        // A real game whose kickoff is not announced says TBD for the date, with no invented time.
         val unannounced = textsOf("nfl.bracket.game.401900013")
-        assertEquals(3, unannounced.count { it == "TBD" })
+        assertEquals(1, unannounced.count { it == "TBD" })
         assertTrue(unannounced.none { it.contains("AM") || it.contains("PM") })
 
         // The Wild Card round is behind us, not missing: three finals per conference, each with its own id.
@@ -148,12 +171,28 @@ class NflBracketScreenTest {
     fun aFinishedSeasonDrawsEveryRoundFinalThroughTheSuperBowl() {
         launch(NflBracketFixtures.final())
 
+        // The full shape of a finished season, id by id: 3 Wild Card, 2 Divisional and 1 Conference
+        // Championship per conference, then the Super Bowl. A missing round cannot pass this.
+        val expected =
+            mapOf(
+                "Wild Card" to (1..6).map { "fin-wc-$it" },
+                "Divisional Round" to (1..4).map { "fin-div-$it" },
+                "Conference Championship" to (1..2).map { "fin-cc-$it" },
+                "Super Bowl" to listOf("fin-sb"),
+            )
+        expected.forEach { (round, ids) ->
+            ids.forEach { id ->
+                rule.onNodeWithTag("nfl.bracket.game.$id").assertExists()
+            }
+            println("MEASURED $round: ${ids.size} games")
+        }
+
+        // Every matchup on the page is a result - thirteen of them - and none still says TBD.
+        rule.onAllNodes(hasContentDescription("Final:", substring = true)).assertCountEquals(13)
+        rule.onAllNodesWithText("TBD").assertCountEquals(0)
         rule.onNodeWithTag("nfl.bracket.round.SUPER_BOWL").assertExists()
-        rule.onNodeWithTag("nfl.bracket.game.401900030").assertExists()
-        rule.onNodeWithTag("nfl.bracket.game.401900022").assertExists()
-        rule.onNodeWithTag("nfl.bracket.game.401900021").assertExists()
         // The Super Bowl's score is the final's, on both sides.
-        val superBowl = textsOf("nfl.bracket.game.401900030")
+        val superBowl = textsOf("nfl.bracket.game.fin-sb")
         assertTrue(superBowl.contains("27"))
         assertTrue(superBowl.contains("24"))
         rule.onNodeWithTag("nfl.bracket.projected").assertDoesNotExist()
@@ -163,9 +202,11 @@ class NflBracketScreenTest {
     fun anUnavailableRoundSaysSoAndTheRestStillDraws() {
         launch(NflBracketFixtures.unavailable())
 
+        // The week could not be read, so both conferences' Divisional sections say so...
         rule.onNodeWithTag("nfl.bracket.unavailable.AFC.DIVISIONAL").assertExists()
-        rule.onNodeWithText("Couldn’t load this round").assertExists()
-        // The other conference, the other rounds and the Super Bowl are still on the page.
+        rule.onNodeWithTag("nfl.bracket.unavailable.NFC.DIVISIONAL").assertExists()
+        rule.onAllNodesWithText("Couldn’t load this round").assertCountEquals(2)
+        // ...and the other conference, the other rounds and the Super Bowl are still on the page.
         rule.onNodeWithTag("nfl.bracket.conference.NFC").assertExists()
         rule.onNodeWithTag("nfl.bracket.round.AFC.WILD_CARD").assertExists()
         rule.onNodeWithTag("nfl.bracket.round.SUPER_BOWL").assertExists()

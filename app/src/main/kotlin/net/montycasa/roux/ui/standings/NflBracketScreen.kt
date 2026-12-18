@@ -290,8 +290,8 @@ private fun ByeRow(
  * One matchup: each side, the scores, and the state line, drawn as one reachable row.
  *
  * The whole row is one screen-reader node with one sentence ([matchupDescription]); a matchup with a
- * feed game behind it carries the button role and opens that game, and one without - projected or
- * still TBD - has no click action at all.
+ * feed game behind it and both clubs named carries the button role and opens that game, and one without -
+ * projected, still TBD, or a placeholder naming nobody - has no click action at all.
  */
 @Composable
 private fun MatchupRow(
@@ -505,27 +505,27 @@ private fun clubName(team: TeamRef): String =
 // ----- The matchup as a game ------------------------------------------------------------------------------------------
 
 /**
- * The page a matchup opens, or null when it has none: a projected pairing and a TBD placeholder are
- * not games, and only a matchup with a feed game behind it is tappable. A side still TBD rides the
- * route as TBD, the same placeholder the game page itself would show.
+ * The page a matchup opens, or null when it has none.
+ *
+ * Only a matchup with a feed game behind it whose clubs are both named is tappable: a projected pairing
+ * has no game, and a feed placeholder with TBD sides names nobody - its summary may not even exist - so it
+ * stays a read-only row. The game ids of placeholders still draw their date line; they just open nothing.
  */
 private fun NflBracketMatchup.asGame(): Game? {
     val id = gameId ?: return null
-
-    fun side(slot: NflBracketSlot): TeamRef = (slot as? NflBracketSlot.Known)?.team ?: TeamRef(TeamKey(League.NFL, TBD))
+    val homeTeam = (home as? NflBracketSlot.Known)?.team ?: return null
+    val awayTeam = (away as? NflBracketSlot.Known)?.team ?: return null
     return Game(
         id = id,
         date = "",
         state = state ?: GameState.Scheduled,
-        home = side(home),
-        away = side(away),
+        home = homeTeam,
+        away = awayTeam,
         homeScore = homeScore,
         awayScore = awayScore,
         startTimeUtc = kickoff,
     )
 }
-
-private const val TBD = "TBD"
 
 private fun NflBracketMatchup.tag(index: Int): String =
     gameId?.let { "nfl.bracket.game.${it.value}" }
