@@ -78,9 +78,10 @@ class NflBracketScreenTest {
         // The 1 seed plays no Wild Card game, and the projection states that rather than leaving it to inference.
         rule.onNodeWithText("1 · KC — bye").assertExists()
         rule.onNodeWithText("1 · PHI — bye").assertExists()
-        // Every projected pairing is marked, three per conference. The mark is a child of the merged row,
-        // so it is read from the unmerged tree.
-        rule.onAllNodesWithTag("nfl.bracket.projected.row", useUnmergedTree = true).assertCountEquals(6)
+        // Every projected pairing is marked once per conference on the Wild Card heading, not on every row.
+        rule.onNodeWithTag("nfl.bracket.projected.round.AFC").assertExists()
+        rule.onNodeWithTag("nfl.bracket.projected.round.NFC").assertExists()
+        rule.onAllNodesWithTag("nfl.bracket.projected.row").assertCountEquals(0)
 
         // And no projected row is a control: there is no feed game behind it.
         rule.onNodeWithTag("nfl.bracket.matchup.WILD_CARD.AFC.0").assertHasNoClickAction()
@@ -129,6 +130,18 @@ class NflBracketScreenTest {
         val unannounced = textsOf("nfl.bracket.game.401900013")
         assertEquals(3, unannounced.count { it == "TBD" })
         assertTrue(unannounced.none { it.contains("AM") || it.contains("PM") })
+
+        // The Wild Card round is behind us, not missing: three finals per conference, each with its own id.
+        (20..25).forEach { id -> rule.onNodeWithTag("nfl.bracket.game.4019000$id").assertExists() }
+        assertEquals(
+            "Final: Buffalo Bills 28, Pittsburgh Steelers 21, Buffalo Bills won",
+            descriptionOf("nfl.bracket.game.401900020"),
+        )
+        // One was an upset, so the winner is the away club.
+        assertEquals(
+            "Final: Houston Texans 20, Los Angeles Chargers 27, Los Angeles Chargers won",
+            descriptionOf("nfl.bracket.game.401900022"),
+        )
     }
 
     @Test

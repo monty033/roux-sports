@@ -54,7 +54,10 @@ import kotlin.time.Instant
 
 private val SEED_WIDTH = 20.dp
 private val SEED_GAP = 6.dp
-private val CREST_SIZE = 24.dp
+
+// The standings table's own 34 dp (NflStandingsScreen.kt): at 24 dp TeamLogo's abbreviation fallback
+// clips on wide glyphs ("HOU" drew as "HO"), and the bracket's crests should match the table anyway.
+private val CREST_SIZE = 34.dp
 private val CREST_GAP = 8.dp
 private val SCORE_WIDTH = 40.dp
 
@@ -153,7 +156,7 @@ private fun SuperBowlBracket(
         return
     }
     section.games.forEachIndexed { index, matchup ->
-        MatchupRow(matchup, projected = false, Modifier.testTag(matchup.tag(index)), onGameClick)
+        MatchupRow(matchup, Modifier.testTag(matchup.tag(index)), onGameClick)
     }
 }
 
@@ -164,19 +167,45 @@ private fun RoundSection(
     projected: Boolean,
     onGameClick: (Game) -> Unit,
 ) {
-    BracketSubheading(
-        stringResource(roundName(section.round)),
-        Modifier.testTag("nfl.bracket.round.$conference.${section.round}"),
-    )
+    RoundHeading(section, conference, projected)
     if (!section.isAvailable) {
         UnavailableRound("nfl.bracket.unavailable.$conference.${section.round}")
         return
     }
     section.games.forEachIndexed { index, matchup ->
-        // A pairing the seeds made is a projection; a TBD placeholder is not a pairing, so it is left unmarked.
-        val isProjectedPairing =
-            projected && matchup.gameId == null && matchup.home is NflBracketSlot.Known && matchup.away is NflBracketSlot.Known
-        MatchupRow(matchup, isProjectedPairing, Modifier.testTag(matchup.tag(index)), onGameClick)
+        MatchupRow(matchup, Modifier.testTag(matchup.tag(index)), onGameClick)
+    }
+}
+
+/**
+ * One round's heading, with a quiet "Projected" caption on the Wild Card before the playoffs: the seeds
+ * made those pairings, and the heading is where that is said once rather than on every row.
+ */
+@Composable
+private fun RoundHeading(
+    section: NflBracketRoundSection,
+    conference: NflConference,
+    projected: Boolean,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            stringResource(roundName(section.round)),
+            Modifier.testTag("nfl.bracket.round.$conference.${section.round}"),
+            style = MaterialTheme.typography.labelMedium,
+            color = Roux.accents.muted,
+        )
+        if (projected && section.round == NflBracketRound.WILD_CARD) {
+            Spacer(Modifier.width(6.dp))
+            Text(
+                stringResource(R.string.nfl_bracket_projected),
+                Modifier.testTag("nfl.bracket.projected.round.$conference"),
+                style = MaterialTheme.typography.labelSmall,
+                color = Roux.accents.muted,
+            )
+        }
     }
 }
 
@@ -206,20 +235,7 @@ private fun BracketHeading(
     }
 }
 
-@Composable
-private fun BracketSubheading(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    Text(
-        text,
-        modifier.padding(top = 4.dp),
-        style = MaterialTheme.typography.labelMedium,
-        color = Roux.accents.muted,
-    )
-}
-
-/** One playoff seed: its number, crest, club and abbreviation, at the table's own sizes. */
+/** One playoff seed: its number, crest and club, the same three things a standings row shows. */
 @Composable
 private fun SeedRow(
     conference: NflConference,
@@ -249,12 +265,6 @@ private fun SeedRow(
             style = MaterialTheme.typography.bodyMedium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            seed.team.abbrev,
-            style = MaterialTheme.typography.bodySmall,
-            color = Roux.accents.muted,
-            maxLines = 1,
         )
     }
 }
@@ -286,7 +296,6 @@ private fun ByeRow(
 @Composable
 private fun MatchupRow(
     matchup: NflBracketMatchup,
-    projected: Boolean,
     modifier: Modifier = Modifier,
     onGameClick: (Game) -> Unit,
 ) {
@@ -304,7 +313,7 @@ private fun MatchupRow(
     ) {
         SlotLine(matchup.home, matchup.homeScore.takeIf { scoreShown }, winnerKey)
         SlotLine(matchup.away, matchup.awayScore.takeIf { scoreShown }, winnerKey)
-        MatchupStateLine(matchup, projected)
+        MatchupStateLine(matchup)
     }
 }
 
@@ -367,22 +376,12 @@ private fun SlotLine(
  * The line under a matchup's sides: the final or live state when there is one, the kickoff when the
  * feed states a real one, and a TBD date only for a real game whose time is not announced. A
  * placeholder kickoff is never printed as a time - midnight Eastern is the feed's stamp for "none".
- * A projected pairing has no state at all, so its line is the word that says it is a projection.
+ *
+ * Drawn at the row's end, under the score column, so it reads as this game's caption rather than as a
+ * heading for the next one.
  */
 @Composable
-private fun MatchupStateLine(
-    matchup: NflBracketMatchup,
-    projected: Boolean,
-) {
-    if (projected) {
-        Text(
-            stringResource(R.string.nfl_bracket_projected),
-            Modifier.testTag("nfl.bracket.projected.row"),
-            style = MaterialTheme.typography.labelSmall,
-            color = Roux.accents.signature,
-        )
-        return
-    }
+private fun MatchupStateLine(matchup: NflBracketMatchup) {
     val kickoff = matchup.kickoff
     val text =
         when {
@@ -395,6 +394,8 @@ private fun MatchupStateLine(
     val live = matchup.state is GameState.Live
     Text(
         text,
+        Modifier.fillMaxWidth(),
+        textAlign = TextAlign.End,
         style = MaterialTheme.typography.labelSmall,
         color = if (live) Roux.accents.signature else Roux.accents.muted,
     )

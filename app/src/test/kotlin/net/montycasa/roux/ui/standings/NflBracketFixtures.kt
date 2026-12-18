@@ -150,6 +150,49 @@ internal object NflBracketFixtures {
         )
 
     /** December: no postseason club named yet, so the seeds make the Wild Card pairings and everything after is TBD. */
+    /**
+     * One finished Wild Card game: both clubs named by seed, a final score and the winner from it. Used by
+     * the mid-playoff fixture, where the Wild Card round is behind us and must still draw in full.
+     */
+    @Suppress("LongParameterList")
+    private fun wildCardFinal(
+        conference: NflConference,
+        homeSeed: Int,
+        awaySeed: Int,
+        gameId: String,
+        homeScore: Int,
+        awayScore: Int,
+        kickoff: String,
+    ): NflBracketMatchup {
+        val home = seeded(conference, homeSeed)
+        val away = seeded(conference, awaySeed)
+        return matchup(
+            round = NflBracketRound.WILD_CARD,
+            conference = conference,
+            home = home,
+            away = away,
+            gameId = gameId,
+            state = GameState.Final,
+            homeScore = homeScore,
+            awayScore = awayScore,
+            winnerTeam = if (homeScore > awayScore) home.team else away.team,
+            kickoff = Instant.parse(kickoff),
+            kickoffIsPlaceholder = false,
+        )
+    }
+
+    /** The three Wild Card games a conference plays: 2v7, 3v6, 4v5, all final. One is an upset on purpose. */
+    private fun playedWildCard(
+        conference: NflConference,
+        firstId: Int,
+    ): List<NflBracketMatchup> =
+        listOf(
+            wildCardFinal(conference, 2, 7, "4019000$firstId", 28, 21, "2027-01-17T18:00:00Z"),
+            wildCardFinal(conference, 3, 6, "4019000${firstId + 1}", 24, 17, "2027-01-17T21:30:00Z"),
+            // The 5 seed wins on the road, so the frame shows a winner on the away side too.
+            wildCardFinal(conference, 4, 5, "4019000${firstId + 2}", 20, 27, "2027-01-18T01:00:00Z"),
+        )
+
     fun projected(): NflBracket =
         NflBracket(
             projected = true,
@@ -274,7 +317,7 @@ internal object NflBracketFixtures {
                 listOf(
                     conference(
                         NflConference.AFC,
-                        wildCard = listOf(tbd(NflBracketRound.WILD_CARD, NflConference.AFC)),
+                        wildCard = playedWildCard(NflConference.AFC, firstId = 20),
                         divisional =
                             listOf(
                                 matchup(
@@ -305,7 +348,7 @@ internal object NflBracketFixtures {
                     ),
                     conference(
                         NflConference.NFC,
-                        wildCard = listOf(tbd(NflBracketRound.WILD_CARD, NflConference.NFC)),
+                        wildCard = playedWildCard(NflConference.NFC, firstId = 23),
                         divisional =
                             listOf(
                                 matchup(
