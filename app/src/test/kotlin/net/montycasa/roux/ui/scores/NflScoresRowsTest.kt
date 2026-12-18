@@ -22,6 +22,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.GameId
 import net.montycasa.roux.domain.model.GameState
@@ -30,6 +34,7 @@ import net.montycasa.roux.domain.model.NflGameDetail
 import net.montycasa.roux.ui.nav.RouxNavHost
 import net.montycasa.roux.ui.theme.RouxTheme
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.fail
 import org.junit.Rule
@@ -100,6 +105,36 @@ class NflScoresRowsTest {
         rule.setContent { RouxTheme { RouxNavHost() } }
         rule.waitForIdle()
 
+        // The football ids the harness actually serves for the clock's week: the week fallback capture
+        // (ScoreFixtures answers any unlisted week with it) holds exactly one game, and a matcher over
+        // these ids can never select a row of another league - hockey ids are a different shape entirely.
+        val footballIds = servedFootballIds()
+        val footballRow =
+            SemanticsMatcher("a football game row") { node ->
+                node.config
+                    .getOrNull(SemanticsProperties.TestTag)
+                    ?.removePrefix("scores.game.")
+                    ?.let { it in footballIds } == true
+            }
+        // A league-blind row matcher, the one this test used to select with: the guard below counts
+        // hockey's rows with it.
+        val anyScoredRow =
+            SemanticsMatcher("a scored game row") { node ->
+                node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("scores.game.") == true
+            }
+
+        // Guard, while hockey's page is what the app draws: its rows are there, and the football matcher
+        // selects none of them. Deterministic - it proves the matcher is league-specific without needing
+        // the league-switch race to happen.
+        rule.waitUntil(timeoutMillis = 15_000) {
+            rule.onAllNodes(anyScoredRow).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(
+            "the football matcher must select none of hockey's rows",
+            0,
+            rule.onAllNodes(footballRow).fetchSemanticsNodes().size,
+        )
+
         // Football through the control a reader uses: the league menu, pulled up from the bar.
         rule.onNodeWithTag("nav.bar").performTouchInput {
             down(center)
@@ -113,16 +148,15 @@ class NflScoresRowsTest {
         rule.onNode(hasText("Scores") and isSelectable()).performClick()
         rule.waitForIdle()
 
-        // Any football row the day draws: the screen decides which day to open on, and the point here is that the
-        // league has rows at all and that a row is live, not which day it chose.
-        val anyRow =
-            SemanticsMatcher("a football game row") { node ->
-                node.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("scores.game.") == true
-            }
+        // The one football row the served week draws: the matcher above only ever matches football ids,
+        // so this wait cannot be satisfied by hockey's rows.
         rule.waitUntil(timeoutMillis = 15_000) {
-            rule.onAllNodes(anyRow).fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodes(footballRow).fetchSemanticsNodes().isNotEmpty()
         }
-        val row = rule.onAllNodes(anyRow)[0]
+        // [0] is unambiguous, and said so: the served week holds exactly this one game, Green Bay at
+        // Los Angeles (`401873079`).
+        rule.onAllNodes(footballRow).assertCountEquals(1)
+        val row = rule.onAllNodes(footballRow)[0]
         val eventId =
             row
                 .fetchSemanticsNode()
@@ -130,6 +164,7 @@ class NflScoresRowsTest {
                 .getOrNull(SemanticsProperties.TestTag)
                 ?.removePrefix("scores.game.")
                 ?: error("a football row must name its game")
+        assertEquals("the tapped row is the served week's only game", "401873079", eventId)
 
         // Load this game's summary through the real repository before tapping, so the tap's own
         // load is the cache hit production would serve a reader who had just seen the summary.
@@ -159,6 +194,19 @@ class NflScoresRowsTest {
         // Hockey's page must not be what answered: its pager is the tag only it carries.
         rule.onAllNodesWithTag("detail.pager").assertCountEquals(0)
     }
+
+    /** The football event ids the harness serves for the clock's week: the one game of the fallback capture. */
+    private fun servedFootballIds(): Set<String> =
+        Json
+            .parseToJsonElement(ScoreFixture.nfl("2026-10-24", "nfl-scoreboard-2026-10-24.json").decodeToString())
+            .jsonObject
+            .getValue("events")
+            .jsonArray
+            .map {
+                it.jsonObject
+                    .getValue("id")
+                    .jsonPrimitive.content
+            }.toSet()
 
     /**
      * Runs one summary load to completion, driving the test scheduler the engine runs on while
