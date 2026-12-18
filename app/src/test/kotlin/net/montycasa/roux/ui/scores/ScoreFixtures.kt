@@ -8,6 +8,7 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.Url
 import io.ktor.http.headersOf
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -51,6 +52,18 @@ class ScoresIntegrationApp : RouxApp() {
 
     var offline = false
     var serveLogos = false
+
+    /**
+     * Where the mock engine runs its handler.
+     *
+     * The engine is built with the container, and the app's start-up pass may build that container
+     * before a test can say otherwise, so the engine holds this delegating dispatcher and a test
+     * retargets it before mounting the shell. The default is the real IO dispatcher the engine would
+     * have used anyway; `NflScoresRowsTest` points it at its Compose rule's test dispatcher so the
+     * summary fetch is driven by the scheduler the rule already advances instead of racing real IO
+     * threads against a wall-clock timeout.
+     */
+    val engineDispatcher = DelegatingDispatcher()
 
     /**
      * Badges fetch artwork only when a test asks for logos. The references were recorded without artwork, so a
@@ -117,6 +130,8 @@ class ScoresIntegrationApp : RouxApp() {
                 object : Clock {
                     override fun now(): Instant = Instant.parse("${ScoreFixture.date}T20:00:00Z")
                 },
+            // Ktor executes the engine handler on the engine config's dispatcher (real IO by
+            // default), bypassing any test scheduler; see `engineDispatcher` above.
             engine =
                 MockEngine { request ->
                     requests += request.url
@@ -314,7 +329,7 @@ class ScoresIntegrationApp : RouxApp() {
                             error("Unexpected host: ${request.url.host}")
                         }
                     }
-                },
+                }.also { it.config.dispatcher = engineDispatcher },
         )
 
     /**
@@ -376,4 +391,18 @@ internal object ScoreFixture {
         requireNotNull(javaClass.getResourceAsStream("/fx/2026-11-04/league-team-penalties-20262027.json")) {
             "Missing captured league penalties fixture"
         }.use { it.readBytes() }
+}
+
+/** Forwards to [target], which a test may retarget after the engine has been built with it. */
+class DelegatingDispatcher : CoroutineDispatcher() {
+    @Volatile var target: CoroutineDispatcher = Dispatchers.IO
+
+    override fun dispatch(
+        context: kotlin.coroutines.CoroutineContext,
+        block: Runnable,
+    ) {
+        target.dispatch(context, block)
+    }
+
+    override fun isDispatchNeeded(context: kotlin.coroutines.CoroutineContext): Boolean = target.isDispatchNeeded(context)
 }

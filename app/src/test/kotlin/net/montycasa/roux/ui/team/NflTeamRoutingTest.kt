@@ -19,6 +19,9 @@ import net.montycasa.roux.ui.theme.RouxTheme
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -36,8 +39,23 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], application = ScoresIntegrationApp::class, qualifiers = "en-rUS-w411dp-h923dp-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NflTeamRoutingTest {
-    @get:Rule
     val rule = createComposeRule()
+
+    /**
+     * The container closes after the Compose rule has disposed the screen, not in `@After` before it:
+     * closing first parks this thread in `runBlocking` while a screen coroutine's DataStore write still
+     * needs it. See `ScoresIntegrationTest` for the full mechanism.
+     */
+    @get:Rule
+    val rules: TestRule =
+        RuleChain
+            .outerRule(
+                object : ExternalResource() {
+                    override fun after() {
+                        runBlocking { app.container.close() }
+                    }
+                },
+            ).around(rule)
 
     private val app: ScoresIntegrationApp get() = RuntimeEnvironment.getApplication() as ScoresIntegrationApp
 
@@ -46,7 +64,6 @@ class NflTeamRoutingTest {
     fun tearDown() {
         SingletonImageLoader.get(app).shutdown()
         SingletonImageLoader.reset()
-        runBlocking { app.container.close() }
     }
 
     @Test

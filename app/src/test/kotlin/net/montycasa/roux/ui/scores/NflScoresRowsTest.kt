@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -14,12 +15,28 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import coil3.SingletonImageLoader
 import coil3.annotation.DelicateCoilApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import net.montycasa.roux.domain.Loadable
+import net.montycasa.roux.domain.model.GameId
+import net.montycasa.roux.domain.model.GameState
+import net.montycasa.roux.domain.model.League
+import net.montycasa.roux.domain.model.NflGameDetail
 import net.montycasa.roux.ui.nav.RouxNavHost
 import net.montycasa.roux.ui.theme.RouxTheme
 import org.junit.After
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.ExternalResource
+import org.junit.rules.RuleChain
+import org.junit.rules.TestRule
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
@@ -39,8 +56,26 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [35], application = ScoresIntegrationApp::class, qualifiers = "en-rUS-w411dp-h923dp-420dpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NflScoresRowsTest {
+    private val testScheduler = TestCoroutineScheduler()
+    private val testDispatcher = StandardTestDispatcher(testScheduler)
+
+    val rule = createComposeRule(effectContext = testDispatcher)
+
+    /**
+     * The container closes after the Compose rule has disposed the screen, not in `@After` before it:
+     * closing first parks this thread in `runBlocking` while a screen coroutine's DataStore write still
+     * needs it. See `ScoresIntegrationTest` for the full mechanism.
+     */
     @get:Rule
-    val rule = createComposeRule()
+    val rules: TestRule =
+        RuleChain
+            .outerRule(
+                object : ExternalResource() {
+                    override fun after() {
+                        runBlocking { app.container.close() }
+                    }
+                },
+            ).around(rule)
 
     private val app: ScoresIntegrationApp get() = RuntimeEnvironment.getApplication() as ScoresIntegrationApp
 
@@ -49,11 +84,19 @@ class NflScoresRowsTest {
     fun tearDown() {
         SingletonImageLoader.get(app).shutdown()
         SingletonImageLoader.reset()
-        runBlocking { app.container.close() }
     }
 
     @Test
     fun aFootballDayDrawsItsGameAndTheRowOpensFootballsPage() {
+        // The summary fetch runs on this rule's test dispatcher, retargeted here (see
+        // `ScoresIntegrationApp.engineDispatcher`), and `loadSummary` below drives that scheduler
+        // to completion under a generous 120s budget. Together they take the tap-to-hero path off
+        // the 15s wall-clock race it kept losing in the full suite (isolated it is ~0.4s; in-suite
+        // it timed out — see `loadSummary`), while a load that never finishes now fails within
+        // ~2 minutes naming its event and phase instead of hanging the suite to the task timeout.
+        // The page's own view model still loads the summary through the real repository, cache
+        // and engine handler — only the thread that runs the handler, and who waits for it, change.
+        app.engineDispatcher.target = testDispatcher
         rule.setContent { RouxTheme { RouxNavHost() } }
         rule.waitForIdle()
 
@@ -79,12 +122,91 @@ class NflScoresRowsTest {
         rule.waitUntil(timeoutMillis = 15_000) {
             rule.onAllNodes(anyRow).fetchSemanticsNodes().isNotEmpty()
         }
-        rule.onAllNodes(anyRow)[0].performClick()
+        val row = rule.onAllNodes(anyRow)[0]
+        val eventId =
+            row
+                .fetchSemanticsNode()
+                .config
+                .getOrNull(SemanticsProperties.TestTag)
+                ?.removePrefix("scores.game.")
+                ?: error("a football row must name its game")
+
+        // Load this game's summary through the real repository before tapping, so the tap's own
+        // load is the cache hit production would serve a reader who had just seen the summary.
+        // The captured rows are finals (the scoreboard adapter maps STATUS_FINAL to Final, and
+        // every capture this harness serves is final), so Final is the state the page will ask
+        // with. `loadSummary` allows 120s: a suite-JVM stall during the fetch, parse or cache put
+        // is absorbed there instead of spent from the hero wait below, while a load that never
+        // finishes fails within that budget naming this event instead of hanging the suite.
+        assertNotNull("the tapped game's summary must load", loadSummary(eventId, forceRefresh = true).data)
+        row.performClick()
+
+        // The page loads the same summary again after navigation (a cache hit now, started at
+        // the tap). Wait for that work the same way (120s budget, named failure on expiry): when
+        // this identical load returns, the page's load — the same parse, started moments
+        // earlier — has landed too, leaving the hero wait below only the emit and the
+        // composition on the test scheduler.
+        assertNotNull("the tapped game's summary must load on its page", loadSummary(eventId, forceRefresh = false).data)
 
         rule.waitUntil(timeoutMillis = 15_000) {
             rule.onAllNodesWithTag("nflGame.hero").fetchSemanticsNodes().isNotEmpty()
         }
+        // The hero that answered is this game's: the fixed clock lands in Week 7, whose capture
+        // the harness serves for any unlisted week carries one game, Green Bay at Los Angeles
+        // (`401873079`), and [0] is its only row.
+        rule.onNodeWithTag("nflGame.hero.away.name").assertTextEquals("Packers")
+        rule.onNodeWithTag("nflGame.hero.home.name").assertTextEquals("Rams")
         // Hockey's page must not be what answered: its pager is the tag only it carries.
         rule.onAllNodesWithTag("detail.pager").assertCountEquals(0)
+    }
+
+    /**
+     * Runs one summary load to completion, driving the test scheduler the engine runs on while
+     * the repository's IO work (cache files, parse) finishes in parallel. Completion — or the
+     * load's own failure, rethrown by `await` — is the signal, subject to a generous 120s
+     * wall-clock budget: far above the worst stall seen in the suite (~15s), so a merely slow
+     * load is still absorbed here instead of spending the hero wait's 15s, but a load that
+     * never finishes fails within ~2 minutes naming the event and this load's phase (prime or
+     * post-tap) instead of spinning until the 15-minute task timeout kills the step with no
+     * result at all.
+     */
+    private fun loadSummary(
+        eventId: String,
+        forceRefresh: Boolean,
+    ): Loadable<NflGameDetail?> {
+        val phase = if (forceRefresh) "prime" else "post-tap"
+        val job = SupervisorJob()
+        val scope = CoroutineScope(job + Dispatchers.IO)
+        val deferred =
+            scope.async {
+                val gameId = GameId(League.NFL, eventId)
+                if (forceRefresh) {
+                    app.container.nflGameDetail.refresh(gameId, GameState.Final)
+                } else {
+                    app.container.nflGameDetail.load(gameId, GameState.Final)
+                }
+            }
+        try {
+            val deadlineNanos = System.nanoTime() + SUMMARY_LOAD_TIMEOUT_NANOS
+            while (!deferred.isCompleted) {
+                if (System.nanoTime() >= deadlineNanos) {
+                    job.cancel()
+                    fail(
+                        "summary load for event $eventId did not finish within 120s during the " +
+                            "$phase load; the load never completed instead of merely being slow",
+                    )
+                }
+                testScheduler.runCurrent()
+                Thread.sleep(10)
+            }
+            return runBlocking { deferred.await() }
+        } finally {
+            job.cancel()
+        }
+    }
+
+    private companion object {
+        /** 120s in nanoseconds: generous against the ~15s worst observed stall, far below the task timeout. */
+        const val SUMMARY_LOAD_TIMEOUT_NANOS = 120_000_000_000L
     }
 }
