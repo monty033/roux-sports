@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import net.montycasa.roux.data.cache.ResponseCache
 import net.montycasa.roux.data.net.EspnApi
 import net.montycasa.roux.data.repo.nflStandingsRepository
+import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.League
 import net.montycasa.roux.domain.model.NflConference
 import net.montycasa.roux.domain.model.NflStandingRow
@@ -98,6 +99,7 @@ internal object NflStandingsFixtures {
         onSelectTab: (NflStandingsTab) -> Unit = {},
         onSelectConference: (NflConference) -> Unit = {},
         onTeamClick: (TeamKey) -> Unit = {},
+        onGameClick: (Game) -> Unit = {},
         now: Instant = SCREENSHOT_NOW,
     ) {
         Scaffold(bottomBar = {
@@ -124,6 +126,7 @@ internal object NflStandingsFixtures {
                 tablesForTab = { tab, conference -> state(tab, conference).tables },
                 modifier = Modifier.padding(insets),
                 onTeamClick = onTeamClick,
+                onGameClick = onGameClick,
                 now = now,
             )
         }
@@ -139,8 +142,13 @@ internal object NflStandingsFixtures {
         val tables =
             when (tab) {
                 NflStandingsTab.Division -> divisionLoad.tables
+
                 NflStandingsTab.Conference -> listOf(conferenceTable(conferences, conference)!!.let { it.copy(rows = seedOrder(it.rows)) })
+
                 NflStandingsTab.League -> listOf(NflStandingTable("", leagueOrder(conferences.flatMap { it.rows })))
+
+                // The bracket draws no table: its content is the bracket, set separately by the tests that need it.
+                NflStandingsTab.Bracket -> emptyList()
             }
         return NflStandingsUiState(
             tables = tables,

@@ -10,12 +10,16 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.datetime.TimeZone
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.Loadable
+import net.montycasa.roux.domain.model.NflBracket
 import net.montycasa.roux.domain.model.NflConference
 import net.montycasa.roux.domain.model.NflStandingTable
+import net.montycasa.roux.domain.model.ScoreDay
 import net.montycasa.roux.domain.repo.NflStandingsRepository
+import net.montycasa.roux.domain.repo.ScoresRepository
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +27,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -42,9 +47,21 @@ class NflStandingsViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun model(repo: FakeNflStandings): NflStandingsViewModel {
+    private fun model(
+        repo: FakeNflStandings,
+        scores: FakeScores = FakeScores(),
+    ): NflStandingsViewModel {
         val store = ViewModelStore().also { stores += it }
-        return NflStandingsViewModel(repo).also { store.put("vm", it) }
+        return NflStandingsViewModel(
+            repo,
+            scores,
+            // A fixed civil day: the bracket is asked for by the viewer's day, and a test must not race midnight.
+            clock =
+                object : Clock {
+                    override fun now(): Instant = Instant.parse("2027-01-16T20:00:00Z")
+                },
+            zone = TimeZone.UTC,
+        ).also { store.put("vm", it) }
     }
 
     @Test
@@ -267,6 +284,158 @@ class NflStandingsViewModelTest {
             assertEquals(1, repo.conferenceCalls)
         }
 
+    @Test
+    fun nothingIsFetchedForTheBracketUntilItsTabIsSelected() =
+        runTest {
+            val repo = FakeNflStandings()
+            val scores = FakeScores()
+            val vm = model(repo, scores)
+            runCurrent()
+
+            // Every other tab, visited: the bracket is not asked for once.
+            listOf(NflStandingsTab.Division, NflStandingsTab.Conference, NflStandingsTab.League).forEach { tab ->
+                vm.selectTab(tab)
+                runCurrent()
+            }
+            assertEquals(0, scores.bracketCalls)
+
+            vm.selectTab(NflStandingsTab.Bracket)
+            runCurrent()
+            assertEquals(1, scores.bracketCalls)
+            // The tables were already held from the opening read, so opening the bracket costs no standings request.
+            assertEquals(1, repo.conferenceCalls)
+        }
+
+    @Test
+    fun theBracketIsReadForTodaysDayFromTheStandingsTables() =
+        runTest {
+            val repo = FakeNflStandings()
+            val scores = FakeScores()
+            val vm = model(repo, scores)
+            runCurrent()
+
+            vm.selectTab(NflStandingsTab.Bracket)
+            runCurrent()
+
+            assertEquals("2027-01-16", scores.lastToday)
+            assertEquals(NflStandingsFixtures.conferences, scores.lastStandings)
+            assertEquals(NflBracketFixtures.projected(), vm.uiState.value.bracket)
+            assertFalse(vm.uiState.value.loading)
+        }
+
+    @Test
+    fun openingTheBracketWhileTheTablesLoadJoinsThatReadInsteadOfAskingAgain() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val repo = FakeNflStandings(conferenceGate = gate)
+            val scores = FakeScores()
+            val vm = model(repo, scores)
+            // The opening read is parked on the gate; the bracket is selected before the tables arrive.
+            runCurrent()
+            vm.selectTab(NflStandingsTab.Bracket)
+            runCurrent()
+            assertEquals(1, repo.conferenceCalls)
+            assertEquals(0, scores.bracketCalls)
+
+            gate.complete(Unit)
+            runCurrent()
+
+            assertEquals(1, repo.conferenceCalls)
+            assertEquals(1, scores.bracketCalls)
+            assertTrue(vm.uiState.value.bracket != null)
+        }
+
+    @Test
+    fun refreshOnTheBracketForcesTheWeeksAndReadsTheTablesAgain() =
+        runTest {
+            val repo = FakeNflStandings()
+            val scores = FakeScores()
+            val vm = model(repo, scores)
+            runCurrent()
+            vm.selectTab(NflStandingsTab.Bracket)
+            runCurrent()
+            val conferencesBefore = repo.conferenceCalls
+
+            vm.refresh()
+            runCurrent()
+
+            // The tab's own load was unforced; the pull is forced, and the tables were read again first.
+            assertEquals(listOf(false, true), scores.forced)
+            assertEquals(conferencesBefore + 1, repo.conferenceCalls)
+            assertFalse(vm.uiState.value.isRefreshing)
+        }
+
+    @Test
+    fun theBracketSaysItIsLoadingUntilItArrives() =
+        runTest {
+            val gate = CompletableDeferred<Unit>()
+            val scores = FakeScores(gate = gate)
+            val vm = model(FakeNflStandings(), scores)
+            runCurrent()
+
+            vm.selectTab(NflStandingsTab.Bracket)
+            runCurrent()
+            assertTrue(vm.uiState.value.loading)
+            assertNull(vm.uiState.value.bracket)
+
+            gate.complete(Unit)
+            runCurrent()
+            assertFalse(vm.uiState.value.loading)
+            assertTrue(vm.uiState.value.bracket != null)
+        }
+
+    @Test
+    fun aBracketFailureReachesTheStateAsALocalErrorAndStopsTheSpinner() =
+        runTest {
+            val scores = FakeScores(failWith = IllegalStateException("cache directory is read-only"))
+            val vm = model(FakeNflStandings(), scores)
+            runCurrent()
+
+            vm.selectTab(NflStandingsTab.Bracket)
+            runCurrent()
+
+            assertEquals(LoadError.Local, vm.uiState.value.bracketError)
+            assertEquals(LoadError.Local, vm.uiState.value.error)
+            assertFalse(vm.uiState.value.loading)
+            assertNull(vm.uiState.value.bracket)
+        }
+
+    @Test
+    fun aStaleStandingsCopyStillAssemblesTheBracketAndKeepsItsBanner() =
+        runTest {
+            val repo =
+                FakeNflStandings(
+                    conferences = Loadable(NflStandingsFixtures.conferences, Freshness.Stale(since), LoadError.Http(503)),
+                )
+            val scores = FakeScores()
+            val vm = model(repo, scores)
+            runCurrent()
+
+            vm.selectTab(NflStandingsTab.Bracket)
+            runCurrent()
+
+            assertEquals(Freshness.Stale(since), vm.uiState.value.stale)
+            assertEquals(LoadError.Http(503), vm.uiState.value.error)
+            assertTrue("the stale tables still assemble", vm.uiState.value.bracket != null)
+            assertEquals(1, scores.bracketCalls)
+        }
+
+    @Test
+    fun aStandingsFailureWithNoTableDoesNotAskForTheBracket() =
+        runTest {
+            val repo = FakeNflStandings(conferences = Loadable(emptyList(), Freshness.Missing, LoadError.Http(503)))
+            val scores = FakeScores()
+            val vm = model(repo, scores)
+            runCurrent()
+
+            vm.selectTab(NflStandingsTab.Bracket)
+            runCurrent()
+
+            assertEquals(0, scores.bracketCalls)
+            assertEquals(LoadError.Http(503), vm.uiState.value.error)
+            assertFalse(vm.uiState.value.loading)
+        }
+
     /** Answers from the captured tables, counting what it was asked and echoing the freshness it was told to. */
     private class FakeNflStandings(
         private val conferences: Loadable<List<NflStandingTable>> =
@@ -274,6 +443,7 @@ class NflStandingsViewModelTest {
         private val divisions: Loadable<List<NflStandingTable>>? = null,
         private val failWith: Exception? = null,
         private val gate: CompletableDeferred<Unit>? = null,
+        private val conferenceGate: CompletableDeferred<Unit>? = null,
     ) : NflStandingsRepository {
         var conferenceCalls = 0
         val divisionCalls = mutableListOf<NflConference>()
@@ -282,6 +452,7 @@ class NflStandingsViewModelTest {
         override suspend fun conferences(anyGameLive: Boolean): Loadable<List<NflStandingTable>> {
             conferenceCalls++
             liveFlags += anyGameLive
+            conferenceGate?.await()
             failWith?.let { throw it }
             return conferences
         }
@@ -295,6 +466,42 @@ class NflStandingsViewModelTest {
             gate?.await()
             failWith?.let { throw it }
             return divisions ?: Loadable(NflStandingsFixtures.divisions.getValue(conference), Freshness.Fresh, null)
+        }
+    }
+
+    /** The bracket's one call, counted and echoed: the standings it was handed and whether it was forced. */
+    private class FakeScores(
+        private val bracket: NflBracket = NflBracketFixtures.projected(),
+        private val failWith: Exception? = null,
+        private val gate: CompletableDeferred<Unit>? = null,
+    ) : ScoresRepository {
+        var bracketCalls = 0
+        val forced = mutableListOf<Boolean>()
+        var lastToday: String? = null
+        var lastStandings: List<NflStandingTable> = emptyList()
+
+        override suspend fun loadDay(
+            date: String,
+            today: String,
+        ): Loadable<ScoreDay> = Loadable(null, Freshness.Missing, LoadError.Network)
+
+        override suspend fun prefetchAdjacent(
+            date: String,
+            today: String,
+        ) = Unit
+
+        override suspend fun loadNflBracket(
+            today: String,
+            standings: List<NflStandingTable>,
+            forceRefresh: Boolean,
+        ): NflBracket {
+            bracketCalls++
+            forced += forceRefresh
+            lastToday = today
+            lastStandings = standings
+            gate?.await()
+            failWith?.let { throw it }
+            return bracket
         }
     }
 }

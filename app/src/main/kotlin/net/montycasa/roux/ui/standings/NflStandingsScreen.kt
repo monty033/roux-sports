@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import net.montycasa.roux.R
+import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.NflConference
 import net.montycasa.roux.domain.model.NflStandingRow
 import net.montycasa.roux.domain.model.NflStandingTable
@@ -129,18 +130,23 @@ private data class NflStandingsPage(
 )
 
 /**
- * The pages a swipe walks, in order: the division for each conference, the conference for each, then the league. It is
- * one axis, the way hockey's seven standings pages are one axis - the strips are shortcuts across it, not a second
- * gesture. Grouping by mode is what puts a conference directly after its counterpart, so at the conference table a swipe
- * moves AFC to NFC instead of leaving the mode behind.
+ * The pages a swipe walks, in order: the division for each conference, the conference for each, then the league, then
+ * the bracket. It is one axis, the way hockey's seven standings pages are one axis - the strips are shortcuts across
+ * it, not a second gesture. Grouping by mode is what puts a conference directly after its counterpart, so at the
+ * conference table a swipe moves AFC to NFC instead of leaving the mode behind. The League table and the Bracket show
+ * both conferences at once, so each is a single page.
  */
 private fun nflStandingsPages(): List<NflStandingsPage> =
     buildList {
         NflStandingsTab.entries.forEach { tab ->
-            if (tab == NflStandingsTab.League) {
-                add(NflStandingsPage(tab, null))
-            } else {
-                NflConference.entries.forEach { conference -> add(NflStandingsPage(tab, conference)) }
+            when (tab) {
+                NflStandingsTab.League, NflStandingsTab.Bracket -> {
+                    add(NflStandingsPage(tab, null))
+                }
+
+                NflStandingsTab.Division, NflStandingsTab.Conference -> {
+                    NflConference.entries.forEach { conference -> add(NflStandingsPage(tab, conference)) }
+                }
             }
         }
     }
@@ -165,6 +171,8 @@ fun NflStandingsScreen(
     tablesForTab: (NflStandingsTab, NflConference) -> List<NflStandingTable>,
     modifier: Modifier = Modifier,
     onTeamClick: (TeamKey) -> Unit = {},
+    /** A bracket row with a feed game behind it opens that game; projected rows have none and never call this. */
+    onGameClick: (Game) -> Unit = {},
     /**
      * The instant the stale banner measures "today" against. It is a parameter so a screenshot can render the same
      * label on any day; production takes the device clock.
@@ -237,21 +245,24 @@ fun NflStandingsScreen(
                         if (pageState.tab == state.tab) Modifier.testTag("nfl.standings.scroll") else Modifier,
                     ),
                 ) {
-                    NflHeader(
-                        columns = columns,
-                        sideways = sideways,
-                        modifier =
-                            Modifier.heightIn(min = 32.dp).then(
-                                if (pageState.tab ==
-                                    state.tab
-                                ) {
-                                    Modifier.testTag("nfl.standings.header")
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    )
-                    Spacer(Modifier.height(8.dp))
+                    // The bracket has no table header: its content is the bracket, not columns of figures.
+                    if (pageState.tab != NflStandingsTab.Bracket) {
+                        NflHeader(
+                            columns = columns,
+                            sideways = sideways,
+                            modifier =
+                                Modifier.heightIn(min = 32.dp).then(
+                                    if (pageState.tab ==
+                                        state.tab
+                                    ) {
+                                        Modifier.testTag("nfl.standings.header")
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
                     PullToRefreshBox(
                         state.isRefreshing && pageState.tab == state.tab,
                         onRefresh,
@@ -268,21 +279,30 @@ fun NflStandingsScreen(
                     ) {
                         Column(
                             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).then(
-                                if (pageState.tab == state.tab) Modifier.testTag("nfl.standings.list") else Modifier,
+                                when {
+                                    pageState.tab != state.tab -> Modifier
+                                    pageState.tab == NflStandingsTab.Bracket -> Modifier.testTag("nfl.bracket.list")
+                                    else -> Modifier.testTag("nfl.standings.list")
+                                },
                             ),
                             // Rows sit close together on purpose: they are text, so the rhythm is set by legibility,
                             // with the 48 dp row height keeping them at the touch floor.
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            NflTables(pageState, columns, sideways, onTeamClick)
+                            if (pageState.tab == NflStandingsTab.Bracket) {
+                                NflBracketContent(pageState, onGameClick)
+                            } else {
+                                NflTables(pageState, columns, sideways, onTeamClick)
+                            }
                         }
                     }
                 }
             }
         }
         // The conference is the page's second choice, so it takes the sub-nav's outline - the same ordering hockey's
-        // standings uses, where the narrower choice sits above the main one.
-        if (shownTab != NflStandingsTab.League) {
+        // standings uses, where the narrower choice sits above the main one. The League table and the Bracket show
+        // both conferences at once, so neither draws it.
+        if (shownTab == NflStandingsTab.Division || shownTab == NflStandingsTab.Conference) {
             SubNavigationRow(
                 entries = NflConference.entries,
                 selected = shownConference,
@@ -337,6 +357,7 @@ fun NflStandingsScreen(
                         NflStandingsTab.Division -> R.string.standings_division
                         NflStandingsTab.Conference -> R.string.standings_conference
                         NflStandingsTab.League -> R.string.standings_league
+                        NflStandingsTab.Bracket -> R.string.nfl_bracket
                     },
                 )
             },

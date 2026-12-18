@@ -3,25 +3,35 @@ package net.montycasa.roux.ui.standings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
 import net.montycasa.roux.domain.Freshness
 import net.montycasa.roux.domain.LoadError
 import net.montycasa.roux.domain.Loadable
+import net.montycasa.roux.domain.model.NflBracket
 import net.montycasa.roux.domain.model.NflConference
 import net.montycasa.roux.domain.model.NflStandingRow
 import net.montycasa.roux.domain.model.NflStandingTable
 import net.montycasa.roux.domain.model.TeamKey
+import net.montycasa.roux.domain.policy.LeagueCalendar
 import net.montycasa.roux.domain.repo.NflStandingsRepository
+import net.montycasa.roux.domain.repo.ScoresRepository
+import kotlin.time.Clock
 
-/** The three questions the football table answers. The conference switcher applies to the first two. */
+/**
+ * The questions the football standings page answers. The conference switcher applies to the first two; the
+ * Bracket shows both conferences at once, and the League table has no conference at all.
+ */
 enum class NflStandingsTab {
     Division,
     Conference,
     League,
+    Bracket,
 }
 
 /** One read of the feed, kept with the freshness and error that came with it so a tab can show its own. */
@@ -45,6 +55,11 @@ data class NflStandingsUiState(
     // conference tables arrive once, and each conference's divisions the first time that conference is looked at.
     val conferenceLoad: NflStandingsLoad? = null,
     val divisionLoads: Map<NflConference, NflStandingsLoad> = emptyMap(),
+    // The Bracket tab's own read, kept apart from the tables: it is assembled from the same standings read plus
+    // this calendar's postseason weeks. Null until the tab is first opened, so no other tab pays for it.
+    val bracket: NflBracket? = null,
+    val bracketLoading: Boolean = false,
+    val bracketError: LoadError? = null,
 )
 
 /**
@@ -59,13 +74,23 @@ data class NflStandingsUiState(
  */
 class NflStandingsViewModel(
     private val standings: NflStandingsRepository,
+    /** The NFL scores repository the Bracket tab assembles its postseason weeks through. */
+    private val scores: ScoresRepository,
+    /** The app clock and zone: the bracket is asked for by the viewer's civil day, as Scores asks. */
+    private val clock: Clock = Clock.System,
+    private val zone: TimeZone = TimeZone.currentSystemDefault(),
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(NflStandingsUiState())
     val uiState: StateFlow<NflStandingsUiState> = mutableState.asStateFlow()
 
     // Declared before the init block that starts the first read: a dispatcher that runs the launch inline would
-    // otherwise reach this set before it exists.
-    private val inFlight = mutableSetOf<Source>()
+    // otherwise reach this map before it exists. A value is the answer a read in flight will give: a second caller
+    // of the same source waits on it instead of making a second request.
+    private val inFlight = mutableMapOf<Source, CompletableDeferred<NflStandingsLoad>>()
+
+    // A bracket read is running. Set at the top of the read, before it first suspends, so two quick selections
+    // cannot start two.
+    private var bracketInFlight = false
 
     init {
         refresh()
@@ -98,22 +123,28 @@ class NflStandingsViewModel(
     /**
      * Reads the conference tables and, when the tab needs them, the selected conference's divisions. A repeat reads
      * every table this page already holds again - the repository answers from its cache while that is fresh - so a
-     * retry cannot leave one tab newer than another.
+     * retry cannot leave one tab newer than another. On the Bracket tab it refreshes the join's two halves: the
+     * standings tables again, and the bracket itself forced, so the weeks are refetched even when fresh.
      */
     fun refresh() {
         if (mutableState.value.isRefreshing) return
         mutableState.update { it.copy(isRefreshing = true) }
         viewModelScope.launch {
             val held = mutableState.value
-            // The source the page is showing goes first, so what is on screen is the first thing to arrive.
-            val sources =
-                buildList {
-                    add(if (held.tab == NflStandingsTab.Division) Source.Divisions(held.conference) else Source.Conferences)
-                    add(Source.Conferences)
-                    held.divisionLoads.keys.forEach { add(Source.Divisions(it)) }
-                }.distinct()
             try {
-                sources.forEach { read(it) }
+                if (held.tab == NflStandingsTab.Bracket) {
+                    read(Source.Conferences)
+                    readBracket(force = true)
+                } else {
+                    // The source the page is showing goes first, so what is on screen is the first thing to arrive.
+                    val sources =
+                        buildList {
+                            add(if (held.tab == NflStandingsTab.Division) Source.Divisions(held.conference) else Source.Conferences)
+                            add(Source.Conferences)
+                            held.divisionLoads.keys.forEach { add(Source.Divisions(it)) }
+                        }.distinct()
+                    sources.forEach { read(it) }
+                }
             } finally {
                 mutableState.update { it.copy(isRefreshing = false) }
             }
@@ -123,41 +154,103 @@ class NflStandingsViewModel(
     /** A tab or conference the page has not read yet: ask for exactly that one source, once. */
     private fun loadMissing() {
         val state = mutableState.value
-        val missing =
-            when (state.tab) {
-                NflStandingsTab.Division -> Source.Divisions(state.conference).takeIf { it.conference !in state.divisionLoads }
-                else -> Source.Conferences.takeIf { state.conferenceLoad == null }
-            } ?: return
-        if (missing in inFlight) return
-        viewModelScope.launch { read(missing) }
+        when (state.tab) {
+            NflStandingsTab.Division -> {
+                Source
+                    .Divisions(state.conference)
+                    .takeIf { it.conference !in state.divisionLoads }
+                    ?.let(::readInBackground)
+            }
+
+            NflStandingsTab.Conference, NflStandingsTab.League -> {
+                Source
+                    .Conferences
+                    .takeIf { state.conferenceLoad == null }
+                    ?.let(::readInBackground)
+            }
+
+            NflStandingsTab.Bracket -> {
+                // Nothing is fetched for the bracket until this tab is selected: the other tabs never reach here.
+                if (state.bracket != null || bracketInFlight) return
+                // Marked loading before the coroutine starts, so the tab never flashes its empty message first.
+                mutableState.update { shown(it.copy(bracketLoading = true, bracketError = null)) }
+                viewModelScope.launch { readBracket(force = false) }
+            }
+        }
     }
 
-    private suspend fun read(source: Source) {
-        if (!inFlight.add(source)) return
+    private fun readInBackground(source: Source) {
+        if (source in inFlight) return
+        viewModelScope.launch { read(source) }
+    }
+
+    /**
+     * One source's tables, stored in the state. A read already in flight for the same source is joined rather
+     * than repeated, and its answer returned: the Bracket tab needs the conference tables the moment they land,
+     * whichever tab asked for them.
+     */
+    private suspend fun read(source: Source): NflStandingsLoad {
+        inFlight[source]?.let { return it.await() }
+        val answer = CompletableDeferred<NflStandingsLoad>()
+        inFlight[source] = answer
         try {
-            val loaded =
+            val load =
                 try {
                     when (source) {
                         Source.Conferences -> standings.conferences(anyGameLive = false)
                         is Source.Divisions -> standings.divisions(source.conference, anyGameLive = false)
-                    }
+                    }.toLoad()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     // A cache that cannot be written is not a network failure, and it must not escape the scope and
                     // take the app down. Whatever was already on screen stays: the table did not stop being the
                     // table because this read failed.
-                    mutableState.update { state ->
-                        val previous = loadOf(state, source)
-                        shown(store(state, source, NflStandingsLoad(previous?.tables.orEmpty(), previous?.stale, LoadError.Local)))
-                    }
-                    return
+                    val previous = loadOf(mutableState.value, source)
+                    NflStandingsLoad(previous?.tables.orEmpty(), previous?.stale, LoadError.Local)
                 }
-            mutableState.update { state -> shown(store(state, source, loaded.toLoad())) }
+            mutableState.update { state -> shown(store(state, source, load)) }
+            answer.complete(load)
+            return load
         } finally {
             inFlight.remove(source)
         }
     }
+
+    /**
+     * The Bracket tab's read: the conference tables first (the same read every tab makes, so opening the bracket
+     * after them costs no extra request), then the bracket assembled from those tables and this calendar's
+     * postseason weeks.
+     *
+     * [force] is a pull: the weeks are refetched even when fresh. The tables are re-read by the repository's own
+     * freshness rules, as on every tab. A week that cannot be read is an unavailable round inside the bracket,
+     * not an error here; only a thrown read (a local failure) becomes [NflStandingsUiState.bracketError].
+     */
+    private suspend fun readBracket(force: Boolean) {
+        if (bracketInFlight) return
+        bracketInFlight = true
+        mutableState.update { shown(it.copy(bracketLoading = true, bracketError = null)) }
+        try {
+            val held = mutableState.value.conferenceLoad
+            val tables = held?.tables ?: read(Source.Conferences).tables
+            if (tables.isEmpty()) {
+                mutableState.update { state ->
+                    shown(state.copy(bracketLoading = false, bracketError = state.conferenceLoad?.error))
+                }
+                return
+            }
+            val bracket = scores.loadNflBracket(today(), tables, forceRefresh = force)
+            mutableState.update { state -> shown(state.copy(bracket = bracket, bracketLoading = false)) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            mutableState.update { state -> shown(state.copy(bracketLoading = false, bracketError = LoadError.Local)) }
+        } finally {
+            bracketInFlight = false
+        }
+    }
+
+    private fun today(): String = LeagueCalendar.leagueDay(clock.now(), zone)
 
     private fun Loadable<List<NflStandingTable>>.toLoad() = NflStandingsLoad(data.orEmpty(), freshness as? Freshness.Stale, error)
 
@@ -208,8 +301,20 @@ class NflStandingsViewModel(
                         ?.let { listOf(NflStandingTable("", leagueOrder(it))) }
                         .orEmpty()
                 }
+
+                NflStandingsTab.Bracket -> {
+                    // The bracket page draws no table: its content is the bracket, and the freshness it reports is
+                    // the standings read's, because the bracket is a join of that read and the postseason weeks.
+                    emptyList()
+                }
             }
-        return state.copy(tables = tables, loading = load == null, error = load?.error, stale = load?.stale)
+        val bracketPage = state.tab == NflStandingsTab.Bracket
+        return state.copy(
+            tables = tables,
+            loading = if (bracketPage) state.bracketLoading && state.bracket == null else load == null,
+            error = if (bracketPage) state.bracketError ?: state.conferenceLoad?.error else load?.error,
+            stale = if (bracketPage) state.conferenceLoad?.stale else load?.stale,
+        )
     }
 
     private sealed interface Source {

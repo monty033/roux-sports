@@ -25,4 +25,32 @@
     <string name="standings_error">Couldn’t load standings. Try again.</string>
     <string name="standings_refresh_error">Couldn’t refresh. Showing saved standings.</string>
     <string name="standings_playoff_line">Playoff line</string>
+
+    <!-- The Bracket tab: the postseason picture assembled from seeds and postseason weeks. -->
+    <string name="nfl_bracket">Bracket</string>
+    <string name="nfl_bracket_round_wild_card">Wild Card</string>
+    <string name="nfl_bracket_round_divisional">Divisional Round</string>
+    <string name="nfl_bracket_round_conference">Conference Championship</string>
+    <string name="nfl_bracket_round_super_bowl">Super Bowl</string>
+    <string name="nfl_bracket_projected_note">Projected — if the season ended today</string>
+    <string name="nfl_bracket_projected">Projected</string>
+    <string name="nfl_bracket_bye">%1$d · %2$s — bye</string>
+    <string name="nfl_bracket_tbd">TBD</string>
+    <string name="nfl_bracket_final">Final</string>
+    <string name="nfl_bracket_live">Live</string>
+    <string name="nfl_bracket_unavailable_round">Couldn’t load this round</string>
+    <string name="nfl_bracket_loading">Loading bracket…</string>
+    <string name="nfl_bracket_empty">No bracket yet.</string>
+    <string name="nfl_bracket_error">Couldn’t load the bracket. Try again.</string>
+
+    <!-- One matchup row as one sentence, for a screen reader. -->
+    <string name="nfl_bracket_a11y_seeded">%1$d %2$s</string>
+    <string name="nfl_bracket_a11y_scheduled">%1$s, %2$s: %3$s at %4$s, %5$s</string>
+    <string name="nfl_bracket_a11y_scheduled_tbd">%1$s, %2$s: %3$s at %4$s</string>
+    <string name="nfl_bracket_a11y_scheduled_neutral">%1$s: %2$s at %3$s, %4$s</string>
+    <string name="nfl_bracket_a11y_scheduled_neutral_tbd">%1$s: %2$s at %3$s</string>
+    <string name="nfl_bracket_a11y_final">Final: %1$s %2$d, %3$s %4$d, %5$s won</string>
+    <string name="nfl_bracket_a11y_final_tied">Final: %1$s %2$d, %3$s %4$d</string>
+    <string name="nfl_bracket_a11y_live">Live: %1$s %2$d, %3$s %4$d</string>
+    <string name="nfl_bracket_a11y_tbd">To be decided</string>
 </resources>

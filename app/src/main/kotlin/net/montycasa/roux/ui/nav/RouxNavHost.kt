@@ -547,6 +547,7 @@ fun RouxNavHost(
                                     if (drawerUi.selectedLeagueId == League.NFL.id) {
                                         NflStandingsDestination(
                                             onTeamClick = { team -> navController.navigate(teamRoute(team)) },
+                                            onGameClick = { game -> navController.navigate(detailRoute(game)) },
                                         )
                                     } else {
                                         StandingsDestination(
@@ -878,7 +879,10 @@ private fun StandingsDestination(onTeamClick: (TeamKey) -> Unit) {
 
 /** Football's table: its own view model over its own repository, so neither league's page can draw the other's rows. */
 @Composable
-private fun NflStandingsDestination(onTeamClick: (TeamKey) -> Unit) {
+private fun NflStandingsDestination(
+    onTeamClick: (TeamKey) -> Unit,
+    onGameClick: (Game) -> Unit,
+) {
     val appContext = LocalContext.current.applicationContext
     val container = (appContext as RouxApp).container
     val standings: NflStandingsViewModel =
@@ -886,7 +890,7 @@ private fun NflStandingsDestination(onTeamClick: (TeamKey) -> Unit) {
             factory =
                 viewModelFactory {
                     initializer {
-                        NflStandingsViewModel(container.nflStandings)
+                        NflStandingsViewModel(container.nflStandings, container.nflScores, container.clock)
                     }
                 },
         )
@@ -898,6 +902,7 @@ private fun NflStandingsDestination(onTeamClick: (TeamKey) -> Unit) {
         onSelectConference = standings::selectConference,
         tablesForTab = standings::tablesFor,
         onTeamClick = onTeamClick,
+        onGameClick = onGameClick,
     )
 }
 
