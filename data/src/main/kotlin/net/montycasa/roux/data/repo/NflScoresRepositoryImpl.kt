@@ -31,6 +31,7 @@ import net.montycasa.roux.domain.Loadable
 import net.montycasa.roux.domain.model.DateIndexEntry
 import net.montycasa.roux.domain.model.Game
 import net.montycasa.roux.domain.model.GameState
+import net.montycasa.roux.domain.model.NflPostseasonWeek
 import net.montycasa.roux.domain.model.NflWeekId
 import net.montycasa.roux.domain.model.NflWeekInfo
 import net.montycasa.roux.domain.model.NflWeekPage
@@ -452,6 +453,53 @@ internal class NflScoresRepositoryImpl(
             val ref = weekId.toDataRef()
             readWeekCache(ref)?.let { entry -> weekPageOf(ref, entry.bytes, null)?.games }
         }
+
+    /**
+     * This calendar's postseason weeks by label, each read as a week page reads its own week.
+     *
+     * The calendar decides which weeks exist and what each is called - the same acquisition
+     * [loadWeekWindow] makes, so the bracket and the week pages can never disagree about the season - and
+     * each postseason week is then loaded through [loadNflWeek] itself. That is the whole sharing story:
+     * one cache entry per week serves the window, the week page and this read, concurrent asks for the same
+     * week share one in-flight request, a fresh copy costs nothing, a forced read refetches, and a failed
+     * fetch falls back to the cached copy marked by its absence of freshness rather than to nothing. A week
+     * with no copy at all comes back with null games - its round is unavailable - without failing the list.
+     *
+     * The Pro Bowl week is filtered out here by its label, before any request for it is made: where a
+     * calendar carries one (2025 puts it at week 4, ahead of a week-5 Super Bowl) it is an exhibition between
+     * the championship round and the Super Bowl, not a bracket round, and the week-number shift it causes is
+     * exactly why rounds are read off labels everywhere downstream.
+     */
+    override suspend fun loadNflPostseasonWeeks(
+        today: String,
+        forceRefresh: Boolean,
+    ): List<NflPostseasonWeek> =
+        withContext(ioDispatcher) {
+            val calendar = loadCalendar(today) ?: return@withContext emptyList()
+            calendar.weeks
+                .filter { week -> week.ref.seasonType == POSTSEASON_SEASON_TYPE && !week.isProBowl() }
+                .map { week ->
+                    val info = week.toDomainInfo(emptyList())
+                    val loaded =
+                        loadNflWeek(
+                            weekId = week.ref.toDomain(),
+                            today = today,
+                            weekStart = info.startDate,
+                            weekEnd = info.endDate,
+                            forceRefresh = forceRefresh,
+                        )
+                    NflPostseasonWeek(
+                        id = info.id,
+                        label = info.label,
+                        startDate = info.startDate,
+                        endDate = info.endDate,
+                        games = loaded.data?.games,
+                    )
+                }
+        }
+
+    /** Whether this calendar week is the Pro Bowl exhibition, by the label the feed gives it. */
+    private fun NflCalendarWeek.isProBowl(): Boolean = label?.trim()?.lowercase()?.startsWith(PRO_BOWL_LABEL) == true
 
     /**
      * How long a cached week is trusted: the day freshness policy over the week's games, bounded by the week
@@ -977,6 +1025,12 @@ internal class NflScoresRepositoryImpl(
 
         /** Where the season calendar is filed: any week payload carries it, under one fixed key of its own. */
         const val CALENDAR_CACHE_ID = "calendar"
+
+        /** The postseason season type, the calendar group's value the bracket's weeks live under. */
+        const val POSTSEASON_SEASON_TYPE = 3
+
+        /** The exhibition week a postseason calendar may carry between the championship round and the Super Bowl. */
+        const val PRO_BOWL_LABEL = "pro bowl"
     }
 
     /**

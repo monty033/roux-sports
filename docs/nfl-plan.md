@@ -458,7 +458,7 @@ How screenshots are kept from hiding regressions:
 | Injuries report | feed carries it, but it changes constantly and is partial | Team page has no injury list; users go elsewhere on Wednesdays |
 | Play-by-play | `summary` has drives, not every play, at the volume we fetch | no play-by-play; drives (if built) cover most of it |
 | League leaders page | no feed (404); computing it is 32 requests | no "who leads the league in rushing"; per-team stats and game leaders still shown |
-| Playoff bracket view | NFL bracket is seeded, single-elimination; NHL `PlayoffSeries` does not fit | January: playoff games show as games with a round label; no bracket picture. **Build before the season's wildcard weekend if Patrick wants it** (D12) |
+| Playoff bracket view (UI) | NFL bracket is seeded, single-elimination; NHL `PlayoffSeries` does not fit. The data half is built (D12): postseason scoreboard weeks joined to standings seeds, with no bracket endpoint to read | January: playoff games show as games with a round label; no bracket picture until the tab lands. **Fourth tab on the NFL standings screen, in a second PR** (D12) |
 | Fantasy stats, pick'em | out of scope | none |
 | MLB | catalog only | drawer keeps MLB greyed, as today |
 | Rename of `Favourite`/`Colour` identifiers | not part of NFL | the house spelling rule stays unmet in old code; persisted key strings must never change anyway |
@@ -521,4 +521,27 @@ D9. Rename existing British-spelled identifiers to American in a separate PR —
 D10. Omit odds and win probability — recommend omit.
 D11. Ship NFL Scores as soon as Stage 3 is done, or hold NFL until Stages 3–7 are all in — recommend ship Scores + Standings first, drawer label unchanged.
 D12. Playoff bracket view before January — recommend defer; round labels on games are enough for this season.
+
+**D12 reversed: the bracket is built, as a standings tab (Patrick, 2026-12-14).** The deferral above is
+replaced by these decisions:
+
+1. **A fourth tab on the NFL standings screen.** It shows the AFC, then the NFC, then the Super Bowl.
+   PR 1 is the domain model and the repository read only - no UI - and the tab itself, in PR 2, is where
+   a decided game's row taps through to the existing NFL game page.
+2. **Before the playoffs, the tab shows the current seeds and calls them projected.** Seeds 1-7 per
+   conference from standings, with the pairings those seeds would make (2v7, 3v6, 4v5; the 1 seed on a
+   bye), clearly marked projected. The feed's own postseason scoreboards already exist in December as
+   TBD placeholders, so the projection is derived from standings rather than read off games that name
+   nobody.
+3. **During the playoffs it shows the real games, round by round.** There is no bracket endpoint on the
+   authorized host, so the bracket is assembled: this calendar's postseason week scoreboards (round by
+   calendar label, never by week number - 2025's Pro Bowl week puts its Super Bowl at week 5) joined to
+   standings by abbreviation for seed and conference. The Super Bowl is a neutral site, so its home/away
+   designation is never read as a conference. A missing or failed week makes only its round unavailable,
+   and the rest still renders.
+4. **Undecided games stay placeholders.** Both sides TBD, no winner, and a kickoff stamped midnight
+   Eastern that is never presented as a time: the model marks it, and the tab hides it. Playoff weeks
+   are read through the week pages' own cache entries and freshness, so a week already cached costs the
+   bracket nothing and a cold load costs one request per week. Nothing polls beyond what those reads
+   already do.
 D13. Live capture window — recommend Sunday 2026-11-22 13:00 ET, with Thursday 2026-11-19 as the fallback dry run of the capture script.
