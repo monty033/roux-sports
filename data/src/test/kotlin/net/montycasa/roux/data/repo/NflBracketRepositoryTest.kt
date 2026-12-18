@@ -199,6 +199,8 @@ class NflBracketRepositoryTest {
         bodies: MutableMap<String, ByteArray>,
         failures: MutableSet<String> = mutableSetOf(),
         gate: CompletableDeferred<Unit>? = null,
+        /** Which requests wait on [gate]; the rest answer at once, so a test can hold week requests only. */
+        gated: (String) -> Boolean = { true },
         dispatcher: CoroutineContext = Dispatchers.IO,
     ): Harness {
         val requests = CopyOnWriteArrayList<String>()
@@ -206,7 +208,7 @@ class NflBracketRepositoryTest {
             MockEngine { request ->
                 val label = labelOf(request)
                 requests += label
-                gate?.await()
+                if (gated(label)) gate?.await()
                 if (label in failures) {
                     respond("down", HttpStatusCode.InternalServerError)
                 } else {
@@ -250,7 +252,8 @@ class NflBracketRepositoryTest {
             assertEquals(listOf(1, 2, 3, 4), weeks.map { it.id.week })
             assertEquals(listOf(6, 2, 2, 1), weeks.map { it.games?.size })
             // The bare request is the Wild Card week itself in January: filed under 3-1, it serves that week.
-            assertEquals(listOf("bare", "3:2", "3:3", "3:4"), harness.requests.toList())
+            // Weeks load concurrently, so only the set is pinned, not the order they were asked in.
+            assertEquals(listOf("3:2", "3:3", "3:4", "bare"), harness.requests.sorted())
 
             harness.repository.loadNflPostseasonWeeks(today = "2027-01-13")
             assertEquals("a fresh copy of every week costs nothing more", 4, harness.requests.size)
@@ -274,6 +277,42 @@ class NflBracketRepositoryTest {
         }
 
     @Test
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun aColdLoadHasEveryPostseasonWeekRequestInFlightAtOnce() =
+        runTest {
+            // A December day: the bare calendar request is a regular-season week, not one of the postseason
+            // weeks, so all four postseason weeks are requests of their own to watch.
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val gate = CompletableDeferred<Unit>()
+            val bodies = bodies2026().apply { remove("bare") }
+            val harness =
+                harness(
+                    Instant.parse("2026-12-18T12:00:00Z"),
+                    bodies,
+                    gate = gate,
+                    gated = { label -> label != "bare" },
+                    dispatcher = dispatcher,
+                )
+
+            val load = async(dispatcher) { harness.repository.loadNflPostseasonWeeks(today = "2026-12-18") }
+            // Held at the gate: every week the calendar names has already been asked for, all at once.
+            advanceUntilIdle()
+            assertEquals(setOf("3:1", "3:2", "3:3", "3:4"), harness.requests.filter { it != "bare" }.toSet())
+            assertEquals("one request per week while all are in flight", 4, harness.requests.count { it != "bare" })
+
+            gate.complete(Unit)
+            advanceUntilIdle()
+            val weeks = load.await()
+
+            // And still exactly one request per week: the concurrency shares nothing twice.
+            assertEquals(listOf(6, 2, 2, 1), weeks.map { it.games?.size })
+            assertEquals(1, harness.requests.count { it == "bare" })
+            listOf("3:1", "3:2", "3:3", "3:4").forEach { week ->
+                assertEquals("$week asked once", 1, harness.requests.count { it == week })
+            }
+        }
+
+    @Test
     fun aWeekAlreadyCachedForTheWeekPagesCostsNoExtraRequest() =
         runBlocking {
             val harness = harness(Instant.parse("2027-01-13T12:00:00Z"), bodies2026())
@@ -291,8 +330,9 @@ class NflBracketRepositoryTest {
             assertEquals(2, weeks.single { it.label == "Divisional Round" }.games?.size)
             assertEquals(1, harness.requests.count { it == "3:2" })
             // The week page's Divisional fetch also filed the calendar, so the bracket read needs no bare
-            // request for it either - only the weeks nobody has asked for yet.
-            assertEquals(listOf("3:2", "3:1", "3:3", "3:4"), harness.requests.toList())
+            // request for it either - only the weeks nobody has asked for yet. Order is not pinned: the
+            // weeks load concurrently.
+            assertEquals(listOf("3:1", "3:2", "3:3", "3:4"), harness.requests.sorted())
         }
 
     @Test
@@ -348,7 +388,7 @@ class NflBracketRepositoryTest {
             )
             assertEquals(listOf(1, 2, 3, 5), weeks.map { it.id.week })
             assertFalse("the Pro Bowl week is never asked for", "3:4" in harness.requests)
-            assertEquals(listOf("bare", "3:1", "3:2", "3:3", "3:5"), harness.requests.toList())
+            assertEquals(listOf("3:1", "3:2", "3:3", "3:5", "bare"), harness.requests.sorted())
             assertEquals(
                 "sb5",
                 bracket.superBowl.games
@@ -395,7 +435,7 @@ class NflBracketRepositoryTest {
 
             assertEquals(
                 listOf("3:1", "3:2", "3:3", "3:4"),
-                harness.requests.drop(asked).toList(),
+                harness.requests.drop(asked).sorted(),
             )
         }
 

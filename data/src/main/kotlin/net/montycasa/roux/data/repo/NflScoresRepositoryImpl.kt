@@ -5,6 +5,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -469,6 +472,11 @@ internal class NflScoresRepositoryImpl(
      * calendar carries one (2025 puts it at week 4, ahead of a week-5 Super Bowl) it is an exhibition between
      * the championship round and the Super Bowl, not a bracket round, and the week-number shift it causes is
      * exactly why rounds are read off labels everywhere downstream.
+     *
+     * The weeks are read concurrently, one coroutine each, so a cold load has every week's request in flight
+     * at once instead of paying their round trips one after another. Nothing else changes: each coroutine
+     * still goes through [loadNflWeek], so the per-week cache entry and the in-flight coalescing are the same
+     * ones the week pages use, and the answer keeps calendar order because [awaitAll] returns in it.
      */
     override suspend fun loadNflPostseasonWeeks(
         today: String,
@@ -476,26 +484,30 @@ internal class NflScoresRepositoryImpl(
     ): List<NflPostseasonWeek> =
         withContext(ioDispatcher) {
             val calendar = loadCalendar(today) ?: return@withContext emptyList()
-            calendar.weeks
-                .filter { week -> week.ref.seasonType == POSTSEASON_SEASON_TYPE && !week.isProBowl() }
-                .map { week ->
-                    val info = week.toDomainInfo(emptyList())
-                    val loaded =
-                        loadNflWeek(
-                            weekId = week.ref.toDomain(),
-                            today = today,
-                            weekStart = info.startDate,
-                            weekEnd = info.endDate,
-                            forceRefresh = forceRefresh,
-                        )
-                    NflPostseasonWeek(
-                        id = info.id,
-                        label = info.label,
-                        startDate = info.startDate,
-                        endDate = info.endDate,
-                        games = loaded.data?.games,
-                    )
-                }
+            coroutineScope {
+                calendar.weeks
+                    .filter { week -> week.ref.seasonType == POSTSEASON_SEASON_TYPE && !week.isProBowl() }
+                    .map { week ->
+                        async {
+                            val info = week.toDomainInfo(emptyList())
+                            val loaded =
+                                loadNflWeek(
+                                    weekId = week.ref.toDomain(),
+                                    today = today,
+                                    weekStart = info.startDate,
+                                    weekEnd = info.endDate,
+                                    forceRefresh = forceRefresh,
+                                )
+                            NflPostseasonWeek(
+                                id = info.id,
+                                label = info.label,
+                                startDate = info.startDate,
+                                endDate = info.endDate,
+                                games = loaded.data?.games,
+                            )
+                        }
+                    }.awaitAll()
+            }
         }
 
     /** Whether this calendar week is the Pro Bowl exhibition, by the label the feed gives it. */
