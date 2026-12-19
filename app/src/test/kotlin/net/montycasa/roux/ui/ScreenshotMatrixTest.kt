@@ -40,6 +40,7 @@ import net.montycasa.roux.ui.player.NflPlayerScreen
 import net.montycasa.roux.ui.scores.LocalTeamLogoArtwork
 import net.montycasa.roux.ui.scores.ScoresScreen
 import net.montycasa.roux.ui.scores.ScoresUiState
+import net.montycasa.roux.ui.standings.NflBracketFixtures
 import net.montycasa.roux.ui.standings.NflStandingsFixtures
 import net.montycasa.roux.ui.standings.NflStandingsTab
 import net.montycasa.roux.ui.team.NflTeamPageFixtures
@@ -444,6 +445,9 @@ class ScreenshotMatrixTest {
     @Config(sdk = [35], qualifiers = "w360dp-h780dp-mdpi")
     fun footballStandingsStatesInBothThemes() {
         val stale = Freshness.Stale(Instant.parse("2026-11-24T14:00:00Z"))
+
+        fun bracket(bracket: net.montycasa.roux.domain.model.NflBracket) =
+            NflStandingsFixtures.state(NflStandingsTab.Bracket).copy(bracket = bracket)
         val states =
             listOf(
                 "nfl-standings-division" to NflStandingsFixtures.state(NflStandingsTab.Division),
@@ -453,13 +457,29 @@ class ScreenshotMatrixTest {
                     NflStandingsFixtures
                         .state(NflStandingsTab.Conference, NflConference.AFC)
                         .copy(stale = stale, error = LoadError.Http(503)),
+                "nfl-bracket-projected" to bracket(NflBracketFixtures.projected()),
+                "nfl-bracket-divisional" to bracket(NflBracketFixtures.divisional()),
+                "nfl-bracket-final" to bracket(NflBracketFixtures.final()),
             )
         assertEquals(
             "football standings states",
-            listOf("nfl-standings-division", "nfl-standings-conference", "nfl-standings-league", "nfl-standings-stale"),
+            listOf(
+                "nfl-standings-division",
+                "nfl-standings-conference",
+                "nfl-standings-league",
+                "nfl-standings-stale",
+                "nfl-bracket-projected",
+                "nfl-bracket-divisional",
+                "nfl-bracket-final",
+            ),
             states.map { it.first },
         )
-        assertTrue("every football table has rows", states.all { (_, state) -> state.tables.any { it.rows.isNotEmpty() } })
+        assertTrue(
+            "every football table has rows",
+            states
+                .filter { (_, state) -> state.tab != NflStandingsTab.Bracket }
+                .all { (_, state) -> state.tables.any { it.rows.isNotEmpty() } },
+        )
 
         val index = mutableIntStateOf(0)
         val dark = mutableStateOf(false)

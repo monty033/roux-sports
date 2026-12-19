@@ -121,23 +121,31 @@ class NflStandingsScreenTest {
     }
 
     @Test
-    fun theThreeTabsAreOfferedAndReportTheirSelection() {
+    fun theFourTabsAreOfferedAndReportTheirSelection() {
         launch(conference(NflStandingsTab.Conference))
 
         rule.onNodeWithTag("nfl.standings.tab.Conference").assertIsSelected()
-        listOf("Division", "Conference", "League").forEach { name ->
+        listOf("Division", "Conference", "League", "Bracket").forEach { name ->
             rule.onNodeWithTag("nfl.standings.tab.$name").performClick()
         }
-        assertEquals(listOf(NflStandingsTab.Division, NflStandingsTab.Conference, NflStandingsTab.League), tabs)
+        assertEquals(
+            listOf(NflStandingsTab.Division, NflStandingsTab.Conference, NflStandingsTab.League, NflStandingsTab.Bracket),
+            tabs,
+        )
     }
 
     @Test
-    fun theSwitcherChoosesAConferenceOnTheTwoPerConferenceTabsAndLeavesOnTheLeague() {
+    fun theSwitcherChoosesAConferenceOnTheTwoPerConferenceTabsAndLeavesOnTheLeagueAndTheBracket() {
         launch(conference(NflStandingsTab.Division))
         rule.onNodeWithTag("nfl.standings.conference.NFC").performClick()
         assertEquals(listOf(NflConference.NFC), conferences)
 
         shown.value = conference(NflStandingsTab.League)
+        rule.waitForIdle()
+        rule.onAllNodesWithTag("nfl.standings.conference.AFC").assertCountEquals(0)
+        rule.onAllNodesWithTag("nfl.standings.conference.NFC").assertCountEquals(0)
+
+        shown.value = conference(NflStandingsTab.Bracket)
         rule.waitForIdle()
         rule.onAllNodesWithTag("nfl.standings.conference.AFC").assertCountEquals(0)
         rule.onAllNodesWithTag("nfl.standings.conference.NFC").assertCountEquals(0)
